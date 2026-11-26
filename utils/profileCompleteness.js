@@ -9,7 +9,7 @@ const GALLERY_OPTIONAL_SERVICES = ['babysitting', 'property_management', 'doula'
 // 6ᵉ critère « tarifs » : au moins une ligne de prix (hors titre) dans provider_pricing,
 // exigé pour tous les services SAUF ceux ci-dessous (chantiers sur devis, prix non
 // affichables). Doit rester aligné avec src/utils/pricingRequirement.js (frontend).
-const PRICING_NOT_REQUIRED_SERVICES = ['contractor', 'waterproofing', 'aluminum', 'glass_works', 'metalwork', 'carpentry'];
+const PRICING_NOT_REQUIRED_SERVICES = ['contractor', 'waterproofing', 'aluminum', 'glass_works', 'metalwork', 'carpentry', 'gardening'];
 
 function isPricingRequired(serviceType) {
   return !PRICING_NOT_REQUIRED_SERVICES.includes(serviceType);
