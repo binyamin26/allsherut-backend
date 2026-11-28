@@ -2,6 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const { authenticateToken } = require('../middleware/authMiddleware');
 const ErrorHandler = require('../utils/ErrorHandler');
+const gallerySections = require('../utils/gallerySections');
 const { MESSAGES, DEV_LOGS } = require('../constants/messages');
 
 const router = express.Router();
@@ -283,7 +284,7 @@ router.post('/gallery-image', authenticateToken, upload.single('galleryImage'), 
 
     // Récupérer la galerie actuelle
     const result = await query(
-      'SELECT profile_images FROM service_providers WHERE user_id = ? AND service_type = ?',
+      'SELECT profile_images, gallery_sections FROM service_providers WHERE user_id = ? AND service_type = ?',
       [req.user.id, serviceType]
     );
 
@@ -297,8 +298,9 @@ router.post('/gallery-image', authenticateToken, upload.single('galleryImage'), 
       gallery = Array.isArray(rawImages) ? rawImages : (() => { try { return JSON.parse(rawImages); } catch { return []; } })();
     }
 
-    if (gallery.length >= 15) {
-      return res.error(400, 'מקסימום 15 תמונות בגלריה');
+    const galleryLimit = require('../utils/galleryLimits').getGalleryLimit(serviceType);
+    if (gallery.length >= galleryLimit) {
+      return res.error(400, `מקסימום ${galleryLimit} תמונות בגלריה`);
     }
 
     // Upload vers Cloudinary dans un dossier gallery
@@ -325,11 +327,12 @@ router.post('/gallery-image', authenticateToken, upload.single('galleryImage'), 
     };
 
     const cloudinaryResult = await uploadGallery(req.file.buffer, req.user.id, serviceType);
+    const sectionsAfterAdd = gallerySections.addImageToSections(result[0].gallery_sections, gallery, cloudinaryResult.secure_url, req.body.sectionTitle);
     gallery.push(cloudinaryResult.secure_url);
 
     await query(
-      'UPDATE service_providers SET profile_images = ? WHERE user_id = ? AND service_type = ?',
-      [JSON.stringify(gallery), req.user.id, serviceType]
+      'UPDATE service_providers SET profile_images = ?, gallery_sections = ? WHERE user_id = ? AND service_type = ?',
+      [JSON.stringify(gallery), JSON.stringify(sectionsAfterAdd), req.user.id, serviceType]
     );
 
     // ✅ Profil 100% complet → visible immédiatement, sans validation admin
@@ -340,7 +343,7 @@ router.post('/gallery-image', authenticateToken, upload.single('galleryImage'), 
       [req.user.id, serviceType]
     );
 
-    return res.created('תמונה הועלתה לגלריה', { gallery, verificationStatus: statusRows[0]?.verification_status });
+    return res.created('תמונה הועלתה לגלריה', { gallery, gallerySections: sectionsAfterAdd, verificationStatus: statusRows[0]?.verification_status });
 
   } catch (error) {
     console.error('Gallery upload error:', error);
@@ -366,7 +369,7 @@ router.post('/gallery-image-url', authenticateToken, async (req, res) => {
     const serviceType = bodyServiceType || req.user.service_type;
 
     const result = await query(
-      'SELECT profile_images FROM service_providers WHERE user_id = ? AND service_type = ?',
+      'SELECT profile_images, gallery_sections FROM service_providers WHERE user_id = ? AND service_type = ?',
       [req.user.id, serviceType]
     );
 
@@ -380,15 +383,17 @@ router.post('/gallery-image-url', authenticateToken, async (req, res) => {
       gallery = Array.isArray(rawImages) ? rawImages : (() => { try { return JSON.parse(rawImages); } catch { return []; } })();
     }
 
-    if (gallery.length >= 15) {
-      return res.error(400, 'מקסימום 15 תמונות בגלריה');
+    const galleryLimit = require('../utils/galleryLimits').getGalleryLimit(serviceType);
+    if (gallery.length >= galleryLimit) {
+      return res.error(400, `מקסימום ${galleryLimit} תמונות בגלריה`);
     }
 
+    const sectionsAfterAdd = gallerySections.addImageToSections(result[0].gallery_sections, gallery, imageUrl, req.body.sectionTitle);
     gallery.push(imageUrl);
 
     await query(
-      'UPDATE service_providers SET profile_images = ? WHERE user_id = ? AND service_type = ?',
-      [JSON.stringify(gallery), req.user.id, serviceType]
+      'UPDATE service_providers SET profile_images = ?, gallery_sections = ? WHERE user_id = ? AND service_type = ?',
+      [JSON.stringify(gallery), JSON.stringify(sectionsAfterAdd), req.user.id, serviceType]
     );
 
     // ✅ Profil 100% complet → visible immédiatement, sans validation admin
@@ -399,7 +404,7 @@ router.post('/gallery-image-url', authenticateToken, async (req, res) => {
       [req.user.id, serviceType]
     );
 
-    return res.created('תמונה הועלתה לגלריה', { gallery, verificationStatus: statusRows[0]?.verification_status });
+    return res.created('תמונה הועלתה לגלריה', { gallery, gallerySections: sectionsAfterAdd, verificationStatus: statusRows[0]?.verification_status });
 
   } catch (error) {
     console.error('Gallery upload (url) error:', error);
@@ -421,7 +426,7 @@ router.delete('/gallery-image', authenticateToken, async (req, res) => {
     }
 
     const result = await query(
-      'SELECT profile_images FROM service_providers WHERE user_id = ? AND service_type = ?',
+      'SELECT profile_images, gallery_sections FROM service_providers WHERE user_id = ? AND service_type = ?',
       [req.user.id, svcType]
     );
 
@@ -439,16 +444,47 @@ router.delete('/gallery-image', authenticateToken, async (req, res) => {
     }
 
     gallery = gallery.filter(url => url !== imageUrl);
+    const sectionsAfterDelete = gallerySections.normalizeSections(result[0].gallery_sections, gallery);
 
     await query(
-      'UPDATE service_providers SET profile_images = ? WHERE user_id = ? AND service_type = ?',
-      [JSON.stringify(gallery), req.user.id, svcType]
+      'UPDATE service_providers SET profile_images = ?, gallery_sections = ? WHERE user_id = ? AND service_type = ?',
+      [JSON.stringify(gallery), JSON.stringify(sectionsAfterDelete), req.user.id, svcType]
     );
 
-    return res.success('תמונה נמחקה מהגלריה', { gallery });
+    return res.success('תמונה נמחקה מהגלריה', { gallery, gallerySections: sectionsAfterDelete });
 
   } catch (error) {
     console.error('Gallery delete error:', error);
+    return res.serverError(error);
+  }
+});
+
+// ============================================
+// PUT /api/upload/gallery-section
+// Renomme le titre d'une section de la galerie (fusionne si le titre existe déjà)
+// ============================================
+router.put('/gallery-section', authenticateToken, async (req, res) => {
+  try {
+    const { query } = require('../config/database');
+    const { serviceType, oldTitle, newTitle } = req.body;
+    const svcType = serviceType || req.user.service_type;
+
+    const result = await query(
+      'SELECT profile_images, gallery_sections FROM service_providers WHERE user_id = ? AND service_type = ?',
+      [req.user.id, svcType]
+    );
+    if (!result[0]) return res.notFound('provider');
+
+    const sections = gallerySections.renameSection(result[0].gallery_sections, result[0].profile_images, oldTitle, newTitle);
+    if (!sections) return res.error(400, 'הקטגוריה לא נמצאה');
+
+    await query(
+      'UPDATE service_providers SET gallery_sections = ? WHERE user_id = ? AND service_type = ?',
+      [JSON.stringify(sections), req.user.id, svcType]
+    );
+    return res.success('הכותרת עודכנה', { gallerySections: sections });
+  } catch (error) {
+    console.error('Gallery section rename error:', error);
     return res.serverError(error);
   }
 });
