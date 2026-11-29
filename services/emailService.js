@@ -632,7 +632,7 @@ getEmailHeader(subtitle = '') {
       const { data, error } = await resend.emails.send({
         from: FROM,
         to: [adminEmail],
-        reply_to: formData.email,
+        replyTo: formData.email,
         subject: `AllSherut - פניה חדשה: ${formData.subject}`,
         html: this.getContactEmailTemplate(formData)
       });
