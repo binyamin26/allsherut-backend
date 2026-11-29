@@ -5,6 +5,7 @@ const { query } = require('../config/database');
 const ErrorHandler = require('../utils/ErrorHandler');
 const { MESSAGES, DEV_LOGS, getServiceLabel } = require('../constants/messages');
 const ResponseHelper = require('../utils/responseHelper');
+const gallerySections = require('../utils/gallerySections');
 
 // =============================================
 // FONCTIONS UTILITAIRES
@@ -499,6 +500,7 @@ router.get('/:id', async (req, res) => {
     u.premium_until,
     sp.profile_image as provider_profile_image,
     sp.profile_images as provider_gallery_images,
+    sp.gallery_sections as provider_gallery_sections,
     u.profile_image as user_profile_image,
     u.is_active as user_active,
     
@@ -659,7 +661,9 @@ serviceDetails: {
   const raw = providerData.provider_gallery_images;
   if (!raw) return [];
   try { return typeof raw === 'object' ? raw : JSON.parse(raw); } catch { return []; }
-})()
+})(),
+  // Photos regroupées par titre ([{ title, images }]) ; title '' = sans titre
+  gallerySections: gallerySections.normalizeSections(providerData.provider_gallery_sections, providerData.provider_gallery_images)
 }
     };
 

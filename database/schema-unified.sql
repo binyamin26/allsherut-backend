@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS service_providers (
   languages JSON,
   certifications JSON,
   profile_images JSON,
+  gallery_sections JSON,
   verification_status ENUM('pending', 'verified', 'rejected') DEFAULT 'pending',
   verification_date TIMESTAMP NULL,
   is_featured BOOLEAN DEFAULT FALSE,
