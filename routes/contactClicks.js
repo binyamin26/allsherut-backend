@@ -19,6 +19,9 @@ const authenticateToken = (req, res, next) => {
 // Colonnes ajoutées automatiquement au premier appel (idempotent, pas de migration manuelle).
 const OUTCOMES = ['closed', 'not_closed', 'no_contact'];
 const OVERDUE_HOURS = 48; // un lead sans compte rendu après 48 h est « en retard »
+// Remise à zéro : les leads reçus AVANT cette date (heure d'Israël) ne sont pas à renseigner
+// (ils restent visibles dans l'historique, sans question, et ne comptent ni en attente ni en retard).
+const REPORT_START = '2026-11-29 00:00:00';
 
 let outcomeColumnsReady = null;
 const ensureOutcomeColumns = () => {
@@ -62,7 +65,7 @@ const getReportSummary = async (providerIds) => {
        SUM(outcome = 'closed') AS closed,
        SUM(outcome = 'not_closed') AS not_closed,
        SUM(outcome = 'no_contact') AS no_contact
-     FROM contact_clicks WHERE provider_id IN (${inClause})`,
+     FROM contact_clicks WHERE provider_id IN (${inClause}) AND clicked_at >= '${REPORT_START}'`,
     providerIds
   );
   const r = rows[0] || {};
@@ -163,7 +166,7 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
     }[period] || `AND YEAR(clicked_at) = YEAR(NOW()) AND MONTH(clicked_at) = MONTH(NOW())`;
 
     // Filtre « compte rendu » : pending = sans compte rendu, sinon la valeur exacte
-    const outcomeWhere = outcomeFilter === 'pending' ? 'AND outcome IS NULL'
+    const outcomeWhere = outcomeFilter === 'pending' ? `AND outcome IS NULL AND clicked_at >= '${REPORT_START}'`
       : OUTCOMES.includes(outcomeFilter) ? `AND outcome = '${outcomeFilter}'` : '';
 
     // Count for pagination
@@ -176,7 +179,8 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
 
     // Paginated clicks
     const clicks = await query(
-      `SELECT id, click_type, source, client_phone, clicked_at, outcome, outcome_note, outcome_at
+      `SELECT id, click_type, source, client_phone, clicked_at, outcome, outcome_note, outcome_at,
+              (clicked_at < '${REPORT_START}') AS legacy
        FROM contact_clicks
        WHERE provider_id IN (${inClause}) ${periodWhere} ${outcomeWhere}
        ORDER BY clicked_at DESC
