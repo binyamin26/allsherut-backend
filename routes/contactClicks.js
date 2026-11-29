@@ -17,27 +17,7 @@ const authenticateToken = (req, res, next) => {
 // Le prestataire indique ce qui s'est passé avec chaque demande :
 //   closed (conclu) | not_closed (pas conclu) | no_contact (on ne s'est pas parlé)
 // Colonnes ajoutées automatiquement au premier appel (idempotent, pas de migration manuelle).
-const OUTCOMES = ['closed', 'not_closed', 'no_contact'];
-const OVERDUE_HOURS = 48; // un lead sans compte rendu après 48 h est « en retard »
-// Remise à zéro : les leads reçus AVANT cette date (heure d'Israël) ne sont pas à renseigner
-// (ils restent visibles dans l'historique, sans question, et ne comptent ni en attente ni en retard).
-const REPORT_START = '2026-11-29 00:00:00';
-
-let outcomeColumnsReady = null;
-const ensureOutcomeColumns = () => {
-  if (!outcomeColumnsReady) {
-    outcomeColumnsReady = (async () => {
-      const cols = await query(
-        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contact_clicks'"
-      );
-      const have = new Set(cols.map(c => c.COLUMN_NAME || c.column_name));
-      if (!have.has('outcome')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome VARCHAR(20) NULL');
-      if (!have.has('outcome_note')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_note VARCHAR(500) NULL');
-      if (!have.has('outcome_at')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_at TIMESTAMP NULL');
-    })().catch(err => { outcomeColumnsReady = null; throw err; });
-  }
-  return outcomeColumnsReady;
-};
+const { OUTCOMES, OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
 
 // Tous les providers du même utilisateur (même logique que my-clicks : même téléphone = même personne)
 const getMyProviderIds = async (userId) => {

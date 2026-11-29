@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const jwt = require('jsonwebtoken');
 const { query } = require('../config/database');
+const { OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
 
 // Accès réservé : users.role = 'admin' OU email listé dans la variable ADMIN_EMAILS (séparés par des virgules)
 const adminEmails = () =>
@@ -144,6 +145,65 @@ router.get('/', requireAdmin, async (req, res) => {
     });
   } catch (error) {
     console.error('❌ admin-stats:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// GET /api/admin-stats/lead-reports — comptes rendus des leads, prestataire par prestataire
+// (uniquement les leads reçus depuis REPORT_START : remise à zéro)
+router.get('/lead-reports', requireAdmin, async (req, res) => {
+  try {
+    await ensureOutcomeColumns();
+    const rows = await query(`
+      SELECT sp.id, sp.service_type AS service,
+        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone, u.email,
+        COUNT(cc.id) AS total,
+        SUM(cc.outcome IS NOT NULL) AS reported,
+        SUM(cc.outcome IS NULL) AS pending,
+        SUM(cc.outcome IS NULL AND cc.clicked_at < NOW() - INTERVAL ${OVERDUE_HOURS} HOUR) AS overdue,
+        SUM(cc.outcome = 'closed') AS closed,
+        SUM(cc.outcome = 'not_closed') AS not_closed,
+        SUM(cc.outcome = 'no_contact') AS no_contact,
+        MAX(cc.clicked_at) AS last_lead,
+        MIN(CASE WHEN cc.outcome IS NULL THEN cc.clicked_at END) AS oldest_pending
+      FROM contact_clicks cc
+      JOIN service_providers sp ON sp.id = cc.provider_id
+      JOIN users u ON u.id = sp.user_id
+      WHERE cc.clicked_at >= '${REPORT_START}'
+      GROUP BY sp.id, sp.service_type, u.first_name, u.last_name, u.phone, u.email
+      ORDER BY overdue DESC, pending DESC, total DESC
+      LIMIT 300`);
+
+    const n = v => Number(v) || 0;
+    const providers = rows.map(r => {
+      const total = n(r.total), reported = n(r.reported);
+      return {
+        id: r.id, service: r.service, name: (r.name || '').trim(), phone: r.phone, email: r.email,
+        total, reported, pending: n(r.pending), overdue: n(r.overdue),
+        closed: n(r.closed), notClosed: n(r.not_closed), noContact: n(r.no_contact),
+        reportRate: total ? Math.round((reported / total) * 100) : 100,
+        closeRate: reported ? Math.round((n(r.closed) / reported) * 100) : null,
+        lastLead: r.last_lead, oldestPending: r.oldest_pending
+      };
+    });
+    const sum = k => providers.reduce((a, p) => a + p[k], 0);
+    const total = sum('total'), reported = sum('reported');
+    res.json({
+      success: true,
+      since: REPORT_START,
+      overdueHours: OVERDUE_HOURS,
+      summary: {
+        providers: providers.length,
+        total, reported,
+        pending: sum('pending'), overdue: sum('overdue'),
+        closed: sum('closed'), notClosed: sum('notClosed'), noContact: sum('noContact'),
+        reportRate: total ? Math.round((reported / total) * 100) : 100,
+        closeRate: reported ? Math.round((sum('closed') / reported) * 100) : null
+      },
+      providers
+    });
+  } catch (error) {
+    console.error('❌ admin lead-reports:', error.message);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 });
