@@ -13,6 +13,71 @@ const authenticateToken = (req, res, next) => {
   });
 };
 
+// ── Compte rendu par lead (outcome) ─────────────────────────────────────────────
+// Le prestataire indique ce qui s'est passé avec chaque demande :
+//   closed (conclu) | not_closed (pas conclu) | no_contact (on ne s'est pas parlé)
+// Colonnes ajoutées automatiquement au premier appel (idempotent, pas de migration manuelle).
+const OUTCOMES = ['closed', 'not_closed', 'no_contact'];
+const OVERDUE_HOURS = 48; // un lead sans compte rendu après 48 h est « en retard »
+
+let outcomeColumnsReady = null;
+const ensureOutcomeColumns = () => {
+  if (!outcomeColumnsReady) {
+    outcomeColumnsReady = (async () => {
+      const cols = await query(
+        "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'contact_clicks'"
+      );
+      const have = new Set(cols.map(c => c.COLUMN_NAME || c.column_name));
+      if (!have.has('outcome')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome VARCHAR(20) NULL');
+      if (!have.has('outcome_note')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_note VARCHAR(500) NULL');
+      if (!have.has('outcome_at')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_at TIMESTAMP NULL');
+    })().catch(err => { outcomeColumnsReady = null; throw err; });
+  }
+  return outcomeColumnsReady;
+};
+
+// Tous les providers du même utilisateur (même logique que my-clicks : même téléphone = même personne)
+const getMyProviderIds = async (userId) => {
+  const userRows = await query('SELECT phone FROM users WHERE id = ?', [userId]);
+  const myPhone = userRows[0]?.phone;
+  const spRows = myPhone
+    ? await query(
+        `SELECT sp.id FROM service_providers sp
+         JOIN users u ON sp.user_id = u.id
+         WHERE u.phone = ? OR sp.user_id = ?`,
+        [myPhone, userId]
+      )
+    : await query('SELECT id FROM service_providers WHERE user_id = ?', [userId]);
+  return [...new Set(spRows.map(r => r.id))];
+};
+
+// Résumé des comptes rendus (tous leads confondus)
+const getReportSummary = async (providerIds) => {
+  const inClause = providerIds.map(() => '?').join(',');
+  const rows = await query(
+    `SELECT
+       COUNT(*) AS total,
+       SUM(outcome IS NULL) AS pending,
+       SUM(outcome IS NULL AND clicked_at < NOW() - INTERVAL ${OVERDUE_HOURS} HOUR) AS overdue,
+       SUM(outcome = 'closed') AS closed,
+       SUM(outcome = 'not_closed') AS not_closed,
+       SUM(outcome = 'no_contact') AS no_contact
+     FROM contact_clicks WHERE provider_id IN (${inClause})`,
+    providerIds
+  );
+  const r = rows[0] || {};
+  const n = v => Number(v) || 0;
+  const total = n(r.total);
+  const reported = total - n(r.pending);
+  return {
+    total, reported,
+    pending: n(r.pending), overdue: n(r.overdue),
+    closed: n(r.closed), notClosed: n(r.not_closed), noContact: n(r.no_contact),
+    reportRate: total ? Math.round((reported / total) * 100) : 100,
+    overdueHours: OVERDUE_HOURS
+  };
+};
+
 // POST /api/contact-clicks — public, log a click
 router.post('/', async (req, res) => {
   try {
@@ -67,7 +132,9 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
     const inClause = providerIds.map(() => '?').join(',');
     console.log(`📊 my-clicks: userId=${req.user.userId} phone=${myPhone} providerIds=${providerIds}`);
 
+    await ensureOutcomeColumns();
     const period = req.query.period || 'month';
+    const outcomeFilter = req.query.outcome;
     const page = Math.max(1, parseInt(req.query.page) || 1);
     const limit = 20;
     const offset = (page - 1) * limit;
@@ -95,9 +162,13 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
       all:   ``
     }[period] || `AND YEAR(clicked_at) = YEAR(NOW()) AND MONTH(clicked_at) = MONTH(NOW())`;
 
+    // Filtre « compte rendu » : pending = sans compte rendu, sinon la valeur exacte
+    const outcomeWhere = outcomeFilter === 'pending' ? 'AND outcome IS NULL'
+      : OUTCOMES.includes(outcomeFilter) ? `AND outcome = '${outcomeFilter}'` : '';
+
     // Count for pagination
     const countRows = await query(
-      `SELECT COUNT(*) as total FROM contact_clicks WHERE provider_id IN (${inClause}) ${periodWhere}`,
+      `SELECT COUNT(*) as total FROM contact_clicks WHERE provider_id IN (${inClause}) ${periodWhere} ${outcomeWhere}`,
       providerIds
     );
     const total = Number(countRows[0].total);
@@ -105,18 +176,67 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
 
     // Paginated clicks
     const clicks = await query(
-      `SELECT id, click_type, source, client_phone, clicked_at
+      `SELECT id, click_type, source, client_phone, clicked_at, outcome, outcome_note, outcome_at
        FROM contact_clicks
-       WHERE provider_id IN (${inClause}) ${periodWhere}
+       WHERE provider_id IN (${inClause}) ${periodWhere} ${outcomeWhere}
        ORDER BY clicked_at DESC
        LIMIT ? OFFSET ?`,
       [...providerIds, limit, offset]
     );
 
-    res.json({ success: true, clicks, monthly, pagination: { page, totalPages, total, limit }, _providerIds: providerIds });
+    const report = await getReportSummary(providerIds);
+    res.json({ success: true, clicks, monthly, report, pagination: { page, totalPages, total, limit }, _providerIds: providerIds });
   } catch (error) {
     console.error('❌ contact-clicks GET:', error.message);
     res.status(500).json({ success: false, clicks: [], monthly: { call: 0, whatsapp: 0, total: 0 }, pagination: { page: 1, totalPages: 1, total: 0 } });
+  }
+});
+
+// GET /api/contact-clicks/report-summary — compteurs de comptes rendus (pastille de l'onglet)
+router.get('/report-summary', authenticateToken, async (req, res) => {
+  try {
+    await ensureOutcomeColumns();
+    const providerIds = await getMyProviderIds(req.user.userId);
+    if (!providerIds.length) {
+      return res.json({ success: true, report: { total: 0, reported: 0, pending: 0, overdue: 0, closed: 0, notClosed: 0, noContact: 0, reportRate: 100, overdueHours: OVERDUE_HOURS } });
+    }
+    res.json({ success: true, report: await getReportSummary(providerIds) });
+  } catch (error) {
+    console.error('❌ report-summary:', error.message);
+    res.status(500).json({ success: false });
+  }
+});
+
+// PATCH /api/contact-clicks/:id/outcome — le prestataire fait son compte rendu pour un lead
+// Body: { outcome: 'closed' | 'not_closed' | 'no_contact', note?: string }
+router.patch('/:id/outcome', authenticateToken, async (req, res) => {
+  try {
+    const clickId = parseInt(req.params.id, 10);
+    const { outcome } = req.body;
+    if (!clickId || !OUTCOMES.includes(outcome)) {
+      return res.status(400).json({ success: false, message: 'Invalid payload' });
+    }
+    const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
+
+    await ensureOutcomeColumns();
+    const providerIds = await getMyProviderIds(req.user.userId);
+    if (!providerIds.length) return res.status(403).json({ success: false, message: 'Forbidden' });
+
+    const inClause = providerIds.map(() => '?').join(',');
+    // La clause provider_id garantit qu'on ne peut modifier que SES propres leads
+    const result = await query(
+      `UPDATE contact_clicks SET outcome = ?, outcome_note = ?, outcome_at = NOW()
+       WHERE id = ? AND provider_id IN (${inClause})`,
+      [outcome, note || null, clickId, ...providerIds]
+    );
+    if (!(result.affectedRows > 0)) {
+      return res.status(404).json({ success: false, message: 'Lead not found' });
+    }
+    const report = await getReportSummary(providerIds);
+    res.json({ success: true, outcome, note: note || null, report });
+  } catch (error) {
+    console.error('❌ contact-clicks outcome:', error.message);
+    res.status(500).json({ success: false });
   }
 });
 
