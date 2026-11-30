@@ -10,6 +10,7 @@ class User {
     this.last_name = userData.last_name;
     this.phone = userData.phone;
     this.whatsapp_phone = userData.whatsapp_phone;
+    this.no_whatsapp = !!userData.no_whatsapp;
     this.role = userData.role;
     this.service_type = userData.service_type;
     this.is_active = userData.is_active;
@@ -86,8 +87,8 @@ if (userData.role === 'provider') {
   // Si email existe mais pas ce service : ajouter le service
   if (existingUser) {
     await connection.execute(
-      'UPDATE users SET service_type = ?, phone = COALESCE(?, phone), whatsapp_phone = COALESCE(?, whatsapp_phone), updated_at = NOW() WHERE id = ?',
-      [userData.serviceType, userData.phone, userData.whatsappPhone || null, existingUser.id]
+      'UPDATE users SET service_type = ?, phone = COALESCE(?, phone), whatsapp_phone = COALESCE(?, whatsapp_phone), no_whatsapp = ?, updated_at = NOW() WHERE id = ?',
+      [userData.serviceType, userData.phone, userData.whatsappPhone || null, userData.noWhatsapp ? 1 : 0, existingUser.id]
     );
 
     await connection.execute(`
@@ -156,10 +157,10 @@ if (userData.role === 'provider') {
         // Insérer l'utilisateur
         const [userResult] = await connection.execute(`
           INSERT INTO users (
-            email, password, first_name, last_name, phone, whatsapp_phone,
+            email, password, first_name, last_name, phone, whatsapp_phone, no_whatsapp,
             role, service_type, premium_until, is_active,
             tokenVersion, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 0, NOW())
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, 0, NOW())
         `, [
           userData.email.toLowerCase().trim(),
           hashedPassword,
@@ -167,6 +168,7 @@ if (userData.role === 'provider') {
           (userData.lastName ?? userData.last_name) ?? null,
           userData.phone || null,
           userData.whatsappPhone || null,
+          userData.noWhatsapp ? 1 : 0,
           userData.role,
           userData.serviceType || userData.service_type || null,
           premiumUntil
@@ -696,6 +698,7 @@ static async hasService(email, serviceType) {
       lastName: this.last_name,
       phone: this.phone,
       whatsappPhone: this.whatsapp_phone || null,
+      noWhatsapp: !!this.no_whatsapp,
       role: this.role,
       serviceType: this.service_type,
       isActive: this.is_active,
@@ -1532,6 +1535,10 @@ async updateFullProfile(profileData) {
         userUpdateFields.push('whatsapp_phone = ?');
         userUpdateValues.push(profileData.whatsappPhone || null);
       }
+      if (profileData.noWhatsapp !== undefined) {
+        userUpdateFields.push('no_whatsapp = ?');
+        userUpdateValues.push(profileData.noWhatsapp ? 1 : 0);
+      }
 
       if (userUpdateFields.length > 0) {
         userUpdateFields.push('updated_at = NOW()');
@@ -1671,6 +1678,7 @@ providerUpdateValues.push(JSON.stringify(updatedDetails));
       if (profileData.email) this.email = profileData.email.toLowerCase().trim();
       if (profileData.phone !== undefined) this.phone = profileData.phone;
       if (profileData.whatsappPhone !== undefined) this.whatsapp_phone = profileData.whatsappPhone || null;
+      if (profileData.noWhatsapp !== undefined) this.no_whatsapp = !!profileData.noWhatsapp;
 
       console.log('🎉 Mise à jour profil complet réussie');
       return true;

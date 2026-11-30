@@ -22,6 +22,8 @@ const router = express.Router();
 const { query } = require('../config/database');
 const { purgeProviderService } = require('../utils/purgeProvider');
 const { normalizeWhatsappPhone } = require('../utils/whatsappPhone');
+// Booléens: 'true'/'false' (FormData) ou true/false (JSON)
+const isTruthyFlag = (v) => v === true || v === 'true' || v === 1 || v === '1';
 
 // ===== FONCTION DE VALIDATION SÉCURISÉE DES MOTS DE PASSE =====
 const validatePasswordComplexity = (password) => {
@@ -278,7 +280,8 @@ body('phone').optional()
         lastName: name.split(' ').slice(1).join(' ') || '',
         email: email?.trim() || '',
         phone: phone?.replace(/[\s-]/g, '') || '',
-        whatsappPhone: normalizeWhatsappPhone(req.body.whatsappPhone),
+        whatsappPhone: isTruthyFlag(req.body.noWhatsapp) ? null : normalizeWhatsappPhone(req.body.whatsappPhone),
+        noWhatsapp: isTruthyFlag(req.body.noWhatsapp),
         password,
         role,
         serviceType,
@@ -1452,7 +1455,8 @@ body('experienceYears').optional({ nullable: true, checkFalsy: true }).isInt({ m
         lastName: req.body.lastName,
         email: req.body.email,
         phone: req.body.phone,
-        whatsappPhone: req.body.whatsappPhone === undefined ? undefined : normalizeWhatsappPhone(req.body.whatsappPhone),
+        whatsappPhone: isTruthyFlag(req.body.noWhatsapp) ? null : (req.body.whatsappPhone === undefined ? undefined : normalizeWhatsappPhone(req.body.whatsappPhone)),
+        noWhatsapp: req.body.noWhatsapp === undefined ? undefined : isTruthyFlag(req.body.noWhatsapp),
         description: req.body.description,
         experienceYears: req.body.experienceYears,
         availability: req.body.availability,

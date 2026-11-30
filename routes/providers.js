@@ -497,6 +497,7 @@ router.get('/:id', async (req, res) => {
     u.email,
     u.phone,
     u.whatsapp_phone,
+    u.no_whatsapp,
     u.premium_until,
     sp.profile_image as provider_profile_image,
     sp.profile_images as provider_gallery_images,
@@ -573,6 +574,7 @@ router.get('/:id', async (req, res) => {
       email: providerData.email,
       phone: providerData.phone,
       whatsappPhone: providerData.whatsapp_phone || null,
+      noWhatsapp: !!providerData.no_whatsapp,
       verified: providerData.verification_status === 'verified',
       premium: providerData.premium_until && new Date(providerData.premium_until) > new Date(),
       
@@ -649,6 +651,7 @@ serviceDetails: {
       contact: {
         phone: providerData.phone,
         whatsappPhone: providerData.whatsapp_phone || null,
+        noWhatsapp: !!providerData.no_whatsapp,
         hasPhone: !!providerData.phone,
         responseTime: 'לא צוין'
       },
