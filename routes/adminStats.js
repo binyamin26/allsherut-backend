@@ -53,9 +53,13 @@ router.get('/', requireAdmin, async (req, res) => {
   try {
     const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 7), 365);
 
+    // Les colonnes de compte rendu (outcome) sont créées au besoin ; si ça échoue, les stats restent affichées (conclusions à 0)
+    await ensureOutcomeColumns().catch(() => {});
+
     const [
       totalsRows, dailyRows, byService, topProviders, recent,
-      signupRows, providerStatus, userTotals, prevLeads, prevSignups, uniq
+      signupRows, providerStatus, userTotals, prevLeads, prevSignups, uniq,
+      closings, prevClosings
     ] = await Promise.all([
       query(`SELECT
           SUM(clicked_at >= CURDATE()) AS today,
@@ -110,7 +114,15 @@ router.get('/', requireAdmin, async (req, res) => {
         WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
           AND created_at < DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days * 2 - 1, days - 1]),
       query(`SELECT COUNT(DISTINCT client_phone) AS n FROM contact_clicks
-        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days - 1])
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days - 1]),
+      // conclusions (סגירות) : leads de la période que le prestataire a déclarés « conclu » + nb de comptes rendus reçus
+      query(`SELECT SUM(outcome = 'closed') AS closed, SUM(outcome IS NOT NULL) AS reported
+        FROM contact_clicks
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days - 1]).catch(() => [{}]),
+      query(`SELECT SUM(outcome = 'closed') AS closed
+        FROM contact_clicks
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+          AND clicked_at < DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days * 2 - 1, days - 1]).catch(() => [{}])
     ]);
 
     const t = totalsRows[0] || {};
@@ -131,9 +143,14 @@ router.get('/', requireAdmin, async (req, res) => {
       previous: {
         leads: Number(prevLeads[0]?.n || 0),
         providers: Number(prevSignups[0]?.providers || 0),
-        clients: Number(prevSignups[0]?.clients || 0)
+        clients: Number(prevSignups[0]?.clients || 0),
+        closed: Number(prevClosings[0]?.closed || 0)
       },
       uniqueClients: Number(uniq[0]?.n || 0),
+      closings: {
+        closed: Number(closings[0]?.closed || 0),
+        reported: Number(closings[0]?.reported || 0)
+      },
       byService: byService.map(r => ({ service: r.service, clicks: Number(r.clicks) })),
       topProviders: topProviders.map(r => ({ id: r.id, name: r.name, service: r.service, clicks: Number(r.clicks) })),
       recent,
