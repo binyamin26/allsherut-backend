@@ -21,6 +21,9 @@ const ensureOutcomeColumns = () => {
       if (!have.has('outcome')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome VARCHAR(20) NULL');
       if (!have.has('outcome_note')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_note VARCHAR(500) NULL');
       if (!have.has('outcome_at')) await query('ALTER TABLE contact_clicks ADD COLUMN outcome_at TIMESTAMP NULL');
+      // Raison notée par l'admin après avoir rappelé le client (leads non conclus / sans échange)
+      if (!have.has('admin_reason')) await query('ALTER TABLE contact_clicks ADD COLUMN admin_reason VARCHAR(500) NULL');
+      if (!have.has('admin_reason_at')) await query('ALTER TABLE contact_clicks ADD COLUMN admin_reason_at TIMESTAMP NULL');
     })().catch(err => { outcomeColumnsReady = null; throw err; });
   }
   return outcomeColumnsReady;

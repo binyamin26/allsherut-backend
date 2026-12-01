@@ -225,4 +225,59 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin-stats/failed-leads — leads « pas conclu » / « sans échange » (depuis REPORT_START),
+// avec la raison que l'admin a notée après avoir rappelé le client. À renseigner d'abord, puis les plus récents.
+router.get('/failed-leads', requireAdmin, async (req, res) => {
+  try {
+    await ensureOutcomeColumns();
+    const rows = await query(`
+      SELECT cc.id, cc.click_type AS type, cc.client_phone AS clientPhone, cc.clicked_at AS clickedAt,
+        cc.outcome, cc.outcome_note AS providerNote, cc.outcome_at AS outcomeAt,
+        cc.admin_reason AS adminReason, cc.admin_reason_at AS adminReasonAt,
+        sp.id AS providerId, sp.service_type AS service,
+        CONCAT(u.first_name, ' ', u.last_name) AS providerName
+      FROM contact_clicks cc
+      JOIN service_providers sp ON sp.id = cc.provider_id
+      JOIN users u ON u.id = sp.user_id
+      WHERE cc.outcome IN ('not_closed', 'no_contact') AND cc.clicked_at >= '${REPORT_START}'
+      ORDER BY (cc.admin_reason IS NULL) DESC, COALESCE(cc.outcome_at, cc.clicked_at) DESC
+      LIMIT 300`);
+    res.json({
+      success: true,
+      leads: rows.map(r => ({ ...r, providerName: (r.providerName || '').trim() })),
+      todo: rows.filter(r => !r.adminReason).length
+    });
+  } catch (error) {
+    console.error('❌ admin failed-leads:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// PATCH /api/admin-stats/leads/:id/reason — l'admin note (ou efface) la raison d'un lead non abouti
+// Body: { reason: string } — vide = efface la raison
+router.patch('/leads/:id/reason', requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id || typeof req.body.reason !== 'string') {
+      return res.status(400).json({ success: false, message: 'Invalid payload' });
+    }
+    const reason = req.body.reason.trim().slice(0, 500);
+    await ensureOutcomeColumns();
+    // Seuls les leads « pas conclu » / « sans échange » peuvent recevoir une raison
+    const found = await query(
+      "SELECT id FROM contact_clicks WHERE id = ? AND outcome IN ('not_closed', 'no_contact')", [id]
+    );
+    if (!found.length) return res.status(404).json({ success: false, message: 'Lead not found' });
+    await query(
+      `UPDATE contact_clicks SET admin_reason = ?, admin_reason_at = ${reason ? 'NOW()' : 'NULL'} WHERE id = ?`,
+      [reason || null, id]
+    );
+    const [row] = await query('SELECT admin_reason AS adminReason, admin_reason_at AS adminReasonAt FROM contact_clicks WHERE id = ?', [id]);
+    res.json({ success: true, adminReason: row?.adminReason || null, adminReasonAt: row?.adminReasonAt || null });
+  } catch (error) {
+    console.error('❌ admin lead reason:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
 module.exports = router;
