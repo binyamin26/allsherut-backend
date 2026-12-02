@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { query } = require('../config/database');
 const requireAdmin = require('../middleware/requireAdmin');
-const { OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
+const { OUTCOMES, OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
 
 // Liste continue de jours YYYY-MM-DD (les jours sans donnée valent 0)
 function fillDays(rows, days, fields) {
@@ -274,6 +274,51 @@ router.patch('/leads/:id/reason', requireAdmin, async (req, res) => {
     res.json({ success: true, adminReason: row?.adminReason || null, adminReasonAt: row?.adminReasonAt || null });
   } catch (error) {
     console.error('❌ admin lead reason:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// GET /api/admin-stats/provider-leads/:providerId — leads (clics contact) d'un prestataire, les plus récents d'abord,
+// avec le statut (outcome) et la raison que l'admin a notés.
+router.get('/provider-leads/:providerId', requireAdmin, async (req, res) => {
+  try {
+    const providerId = parseInt(req.params.providerId, 10);
+    if (!providerId) return res.status(400).json({ success: false, message: 'Invalid provider' });
+    await ensureOutcomeColumns();
+    const leads = await query(
+      `SELECT id, click_type AS type, client_phone AS clientPhone, clicked_at AS clickedAt,
+        outcome, outcome_note AS providerNote, outcome_at AS outcomeAt,
+        admin_reason AS adminReason, admin_reason_at AS adminReasonAt
+      FROM contact_clicks WHERE provider_id = ? ORDER BY clicked_at DESC LIMIT 100`, [providerId]);
+    res.json({ success: true, leads });
+  } catch (error) {
+    console.error('❌ admin provider-leads:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// PATCH /api/admin-stats/leads/:id/report — l'admin indique lui-même ce qui s'est passé pour un lead
+// Body: { outcome: 'closed' | 'not_closed' | 'no_contact', reason?: string } — reason vide = efface la raison.
+// Le statut remplace celui du prestataire (compte pris en compte dans les stats) ; la note du prestataire est conservée.
+router.patch('/leads/:id/report', requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const { outcome } = req.body;
+    if (!id || !OUTCOMES.includes(outcome) || (req.body.reason != null && typeof req.body.reason !== 'string')) {
+      return res.status(400).json({ success: false, message: 'Invalid payload' });
+    }
+    const reason = (req.body.reason || '').trim().slice(0, 500);
+    await ensureOutcomeColumns();
+    const found = await query('SELECT id FROM contact_clicks WHERE id = ?', [id]);
+    if (!found.length) return res.status(404).json({ success: false, message: 'Lead not found' });
+    await query(
+      `UPDATE contact_clicks SET outcome = ?, outcome_at = NOW(), admin_reason = ?, admin_reason_at = ${reason ? 'NOW()' : 'NULL'} WHERE id = ?`,
+      [outcome, reason || null, id]
+    );
+    const [row] = await query('SELECT outcome, outcome_at AS outcomeAt, admin_reason AS adminReason, admin_reason_at AS adminReasonAt FROM contact_clicks WHERE id = ?', [id]);
+    res.json({ success: true, ...row });
+  } catch (error) {
+    console.error('❌ admin lead report:', error.message);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 });
