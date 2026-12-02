@@ -202,18 +202,17 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
 router.get('/review-links', requireAdmin, async (req, res) => {
   try {
     const rows = await query(`
-      SELECT sp.id, sp.service_type AS service, sp.verification_status AS status,
+      SELECT sp.id, sp.service_type AS service, sp.verification_status AS status, sp.is_active AS isActive,
         CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone,
         (SELECT COUNT(*) FROM reviews r WHERE r.provider_id = sp.id) AS reviewsCount
       FROM service_providers sp
       JOIN users u ON u.id = sp.user_id
-      WHERE sp.is_active = TRUE AND sp.verification_status <> 'rejected'
       ORDER BY sp.id DESC
-      LIMIT 2000`);
+      LIMIT 5000`);
     res.json({
       success: true,
       providers: rows.map(r => ({
-        id: r.id, name: (r.name || '').trim(), service: r.service, status: r.status,
+        id: r.id, name: (r.name || '').trim(), service: r.service, status: r.status, active: !!r.isActive,
         phone: r.phone, reviewsCount: Number(r.reviewsCount) || 0,
         link: `https://allsherut.com/review/${r.id}`
       }))
