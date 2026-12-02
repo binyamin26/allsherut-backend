@@ -238,6 +238,15 @@ if (displayNameOption === 'anonymous') {
   }
 }
 
+// Anti-doublon : même avis (texte identique) déjà publié pour ce prestataire (double clic, renvoi)
+const [dup] = await connection.execute(
+  'SELECT id FROM reviews WHERE provider_id = ? AND comment = ? LIMIT 1',
+  [actualProviderId, comment]
+);
+if (dup.length > 0) {
+  return { success: false, message: 'ביקורת זהה כבר נשלחה לספק זה' };
+}
+
         // NOUVEAU SYSTÈME : PUBLICATION IMMÉDIATE pour tous les avis
       const [result] = await connection.execute(`
   INSERT INTO reviews (

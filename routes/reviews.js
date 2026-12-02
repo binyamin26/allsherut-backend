@@ -5,12 +5,20 @@ const { query } = require('../config/database');
 const emailService = require('../services/emailService');
 const Review = require('../models/Review');
 const jwt = require('jsonwebtoken');
-const requireAdmin = require('../middleware/requireAdmin');
 
 const reviewVerificationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 heure
   max: 10,
   message: { success: false, message: 'יותר מדי בקשות אימות. נסה שוב בעוד שעה' },
+  standardHeaders: true,
+  legacyHeaders: false
+});
+
+// Création d'avis publique (plus de code email) : limite anti-spam par IP
+const reviewCreateLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  message: { success: false, message: 'יותר מדי ביקורות מכתובת זו. נסה שוב מאוחר יותר' },
   standardHeaders: true,
   legacyHeaders: false
 });
@@ -215,7 +223,7 @@ router.post('/verify-code', reviewCodeCheckLimiter, async (req, res) => {
 });
 
 // ROUTE 3: CRÉER L'AVIS APRÈS VÉRIFICATION (SIMPLIFIÉ - PUBLICATION IMMÉDIATE)
-router.post('/create', requireAdmin, async (req, res) => {
+router.post('/create', reviewCreateLimiter, async (req, res) => {
   try {
     console.log('📝 Création avis avec publication immédiate');
     console.log('📋 Données reçues:', JSON.stringify(req.body, null, 2));
