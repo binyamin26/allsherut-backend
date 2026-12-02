@@ -4,6 +4,16 @@ const { query } = require('../config/database');
 const requireAdmin = require('../middleware/requireAdmin');
 const { OUTCOMES, OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
 
+// Nom affiché d'un prestataire : celui de la fiche (service_first_name / service_last_name, comme la carte publique),
+// sinon le nom du compte. Les requêtes fournissent firstName, lastName et serviceDetails.
+function displayName(r) {
+  let d = r.serviceDetails;
+  if (typeof d === 'string') { try { d = JSON.parse(d); } catch (e) { d = null; } }
+  const first = d?.service_first_name || r.firstName || '';
+  const last = d?.service_last_name ?? r.lastName ?? '';
+  return `${first} ${last}`.trim();
+}
+
 // Liste continue de jours YYYY-MM-DD (les jours sans donnée valent 0)
 function fillDays(rows, days, fields) {
   const map = new Map(rows.map(r => [r.d, r]));
@@ -145,7 +155,7 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
     await ensureOutcomeColumns();
     const rows = await query(`
       SELECT sp.id, sp.service_type AS service,
-        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone, u.email,
+        u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails, u.phone, u.email,
         COUNT(cc.id) AS total,
         SUM(cc.outcome IS NOT NULL) AS reported,
         SUM(cc.outcome IS NULL) AS pending,
@@ -159,7 +169,7 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
       WHERE cc.clicked_at >= '${REPORT_START}'
-      GROUP BY sp.id, sp.service_type, u.first_name, u.last_name, u.phone, u.email
+      GROUP BY sp.id, sp.service_type, sp.service_details, u.first_name, u.last_name, u.phone, u.email
       ORDER BY overdue DESC, pending DESC, total DESC
       LIMIT 300`);
 
@@ -167,7 +177,7 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
     const providers = rows.map(r => {
       const total = n(r.total), reported = n(r.reported);
       return {
-        id: r.id, service: r.service, name: (r.name || '').trim(), phone: r.phone, email: r.email,
+        id: r.id, service: r.service, name: displayName(r), phone: r.phone, email: r.email,
         total, reported, pending: n(r.pending), overdue: n(r.overdue),
         closed: n(r.closed), notClosed: n(r.not_closed), noContact: n(r.no_contact),
         reportRate: total ? Math.round((reported / total) * 100) : 100,
@@ -203,7 +213,7 @@ router.get('/review-links', requireAdmin, async (req, res) => {
   try {
     const rows = await query(`
       SELECT sp.id, sp.service_type AS service, sp.verification_status AS status, sp.is_active AS isActive,
-        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone,
+        u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails, u.phone,
         (SELECT COUNT(*) FROM reviews r WHERE r.provider_id = sp.id) AS reviewsCount
       FROM service_providers sp
       JOIN users u ON u.id = sp.user_id
@@ -212,7 +222,7 @@ router.get('/review-links', requireAdmin, async (req, res) => {
     res.json({
       success: true,
       providers: rows.map(r => ({
-        id: r.id, name: (r.name || '').trim(), service: r.service, status: r.status, active: !!r.isActive,
+        id: r.id, name: displayName(r), service: r.service, status: r.status, active: !!r.isActive,
         phone: r.phone, reviewsCount: Number(r.reviewsCount) || 0,
         link: `https://allsherut.com/review/${r.id}`
       }))
@@ -233,7 +243,7 @@ router.get('/failed-leads', requireAdmin, async (req, res) => {
         cc.outcome, cc.outcome_note AS providerNote, cc.outcome_at AS outcomeAt,
         cc.admin_reason AS adminReason, cc.admin_reason_at AS adminReasonAt,
         sp.id AS providerId, sp.service_type AS service,
-        CONCAT(u.first_name, ' ', u.last_name) AS providerName
+        u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
@@ -242,7 +252,7 @@ router.get('/failed-leads', requireAdmin, async (req, res) => {
       LIMIT 300`);
     res.json({
       success: true,
-      leads: rows.map(r => ({ ...r, providerName: (r.providerName || '').trim() })),
+      leads: rows.map(({ firstName, lastName, serviceDetails, ...r }) => ({ ...r, providerName: displayName({ firstName, lastName, serviceDetails }) })),
       todo: rows.filter(r => !r.adminReason).length
     });
   } catch (error) {
@@ -285,7 +295,7 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
     await ensureOutcomeColumns();
     const rows = await query(`
       SELECT sp.id, sp.service_type AS service, sp.is_active AS isActive, sp.verification_status AS status,
-        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone,
+        u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails, u.phone,
         COUNT(*) AS total,
         SUM(cc.outcome = 'closed') AS closed,
         SUM(cc.outcome = 'no_contact') AS noContact,
@@ -295,13 +305,13 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
-      GROUP BY sp.id, sp.service_type, sp.is_active, sp.verification_status, u.first_name, u.last_name, u.phone
+      GROUP BY sp.id, sp.service_type, sp.is_active, sp.verification_status, sp.service_details, u.first_name, u.last_name, u.phone
       ORDER BY lastAt DESC
       LIMIT 2000`);
     res.json({
       success: true,
       providers: rows.map(r => ({
-        id: r.id, name: (r.name || '').trim(), service: r.service, phone: r.phone, active: !!r.isActive, status: r.status,
+        id: r.id, name: displayName(r), service: r.service, phone: r.phone, active: !!r.isActive, status: r.status,
         total: Number(r.total) || 0, closed: Number(r.closed) || 0, noContact: Number(r.noContact) || 0,
         notClosed: Number(r.notClosed) || 0, pending: Number(r.pending) || 0, lastAt: r.lastAt
       }))
