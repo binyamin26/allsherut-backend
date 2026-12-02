@@ -278,6 +278,40 @@ router.patch('/leads/:id/reason', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin-stats/providers-with-leads — tous les prestataires ayant reçu au moins un lead (depuis le début du site),
+// avec le détail des statuts. Le plus récemment contacté d'abord.
+router.get('/providers-with-leads', requireAdmin, async (req, res) => {
+  try {
+    await ensureOutcomeColumns();
+    const rows = await query(`
+      SELECT sp.id, sp.service_type AS service, sp.is_active AS isActive, sp.verification_status AS status,
+        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone,
+        COUNT(*) AS total,
+        SUM(cc.outcome = 'closed') AS closed,
+        SUM(cc.outcome = 'no_contact') AS noContact,
+        SUM(cc.outcome = 'not_closed') AS notClosed,
+        SUM(cc.outcome IS NULL) AS pending,
+        MAX(cc.clicked_at) AS lastAt
+      FROM contact_clicks cc
+      JOIN service_providers sp ON sp.id = cc.provider_id
+      JOIN users u ON u.id = sp.user_id
+      GROUP BY sp.id, sp.service_type, sp.is_active, sp.verification_status, u.first_name, u.last_name, u.phone
+      ORDER BY lastAt DESC
+      LIMIT 2000`);
+    res.json({
+      success: true,
+      providers: rows.map(r => ({
+        id: r.id, name: (r.name || '').trim(), service: r.service, phone: r.phone, active: !!r.isActive, status: r.status,
+        total: Number(r.total) || 0, closed: Number(r.closed) || 0, noContact: Number(r.noContact) || 0,
+        notClosed: Number(r.notClosed) || 0, pending: Number(r.pending) || 0, lastAt: r.lastAt
+      }))
+    });
+  } catch (error) {
+    console.error('❌ admin providers-with-leads:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
 // GET /api/admin-stats/provider-leads/:providerId — leads (clics contact) d'un prestataire, les plus récents d'abord,
 // avec le statut (outcome) et la raison que l'admin a notés.
 router.get('/provider-leads/:providerId', requireAdmin, async (req, res) => {
