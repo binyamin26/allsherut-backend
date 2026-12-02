@@ -212,8 +212,8 @@ const fullName = String(name || '').trim();
 if (!fullName) {
   return { success: false, message: 'יש להזין שם' };
 }
-// NULL (et non '') : la contrainte UNIQUE(reviewer_email, provider_id) autorise plusieurs NULL
-const reviewerEmail = (email || '').trim() || null;
+// En prod la colonne reviewer_email est NOT NULL : chaîne vide quand il n'y a pas d'email (comme les avis ajoutés à la main)
+const reviewerEmail = (email || '').trim();
 
 console.log('🔍 Nom complet récupéré:', fullName);
 console.log('🔍 Option d\'affichage:', displayNameOption);
