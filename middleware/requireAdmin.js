@@ -8,6 +8,20 @@ const adminEmails = () =>
     .map(e => e.trim().toLowerCase())
     .filter(Boolean);
 
+// true si la requête porte le token d'un admin valide (sans répondre) — sert à dispenser l'admin des limites anti-spam
+const isAdminRequest = async (req) => {
+  const token = (req.headers['authorization'] || '').split(' ')[1];
+  if (!token) return false;
+  try {
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const rows = await query('SELECT id, email, role FROM users WHERE id = ?', [decoded.userId || decoded.id]);
+    const u = rows[0];
+    return !!u && (u.role === 'admin' || adminEmails().includes(String(u.email).toLowerCase()));
+  } catch (e) {
+    return false;
+  }
+};
+
 const requireAdmin = (req, res, next) => {
   const token = (req.headers['authorization'] || '').split(' ')[1];
   if (!token) return res.status(401).json({ success: false, message: 'Unauthorized' });
@@ -30,3 +44,4 @@ const requireAdmin = (req, res, next) => {
 };
 
 module.exports = requireAdmin;
+module.exports.isAdminRequest = isAdminRequest;

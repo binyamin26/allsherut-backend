@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { query } = require('../config/database');
+const { isAdminRequest } = require('../middleware/requireAdmin');
 const emailService = require('../services/emailService');
 const Review = require('../models/Review');
 const jwt = require('jsonwebtoken');
@@ -18,6 +19,7 @@ const reviewVerificationLimiter = rateLimit({
 const reviewCreateLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: 5,
+  skip: (req) => isAdminRequest(req), // l'admin saisit autant d'avis qu'il veut
   message: { success: false, message: 'יותר מדי ביקורות מכתובת זו. נסה שוב מאוחר יותר' },
   standardHeaders: true,
   legacyHeaders: false
