@@ -1,36 +1,8 @@
 const express = require('express');
 const router = express.Router();
-const jwt = require('jsonwebtoken');
 const { query } = require('../config/database');
+const requireAdmin = require('../middleware/requireAdmin');
 const { OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
-
-// Accès réservé : users.role = 'admin' OU email listé dans la variable ADMIN_EMAILS (séparés par des virgules)
-const adminEmails = () =>
-  (process.env.ADMIN_EMAILS || '')
-    .split(',')
-    .map(e => e.trim().toLowerCase())
-    .filter(Boolean);
-
-const requireAdmin = (req, res, next) => {
-  const token = (req.headers['authorization'] || '').split(' ')[1];
-  if (!token) return res.status(401).json({ success: false, message: 'Unauthorized' });
-  jwt.verify(token, process.env.JWT_SECRET, async (err, decoded) => {
-    if (err) return res.status(403).json({ success: false, message: 'Invalid token' });
-    try {
-      const userId = decoded.userId || decoded.id;
-      const rows = await query('SELECT id, email, role FROM users WHERE id = ?', [userId]);
-      const u = rows[0];
-      if (!u || !(u.role === 'admin' || adminEmails().includes(String(u.email).toLowerCase()))) {
-        return res.status(403).json({ success: false, message: 'Forbidden' });
-      }
-      req.user = u;
-      next();
-    } catch (e) {
-      console.error('❌ admin-stats auth:', e.message);
-      res.status(500).json({ success: false });
-    }
-  });
-};
 
 // Liste continue de jours YYYY-MM-DD (les jours sans donnée valent 0)
 function fillDays(rows, days, fields) {
@@ -221,6 +193,33 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
     });
   } catch (error) {
     console.error('❌ admin lead-reports:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// GET /api/admin-stats/review-links — lien « laisser un avis » de chaque prestataire.
+// L'admin appelle le client et saisit l'avis lui-même (le lien n'est plus affiché côté prestataire).
+router.get('/review-links', requireAdmin, async (req, res) => {
+  try {
+    const rows = await query(`
+      SELECT sp.id, sp.service_type AS service, sp.verification_status AS status,
+        CONCAT(u.first_name, ' ', u.last_name) AS name, u.phone,
+        (SELECT COUNT(*) FROM reviews r WHERE r.provider_id = sp.id) AS reviewsCount
+      FROM service_providers sp
+      JOIN users u ON u.id = sp.user_id
+      WHERE sp.is_active = TRUE AND sp.verification_status <> 'rejected'
+      ORDER BY sp.id DESC
+      LIMIT 2000`);
+    res.json({
+      success: true,
+      providers: rows.map(r => ({
+        id: r.id, name: (r.name || '').trim(), service: r.service, status: r.status,
+        phone: r.phone, reviewsCount: Number(r.reviewsCount) || 0,
+        link: `https://allsherut.com/review/${r.id}`
+      }))
+    });
+  } catch (error) {
+    console.error('❌ admin review-links:', error.message);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 });

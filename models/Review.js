@@ -180,7 +180,7 @@ class Review {
   return transaction(async (connection) => {
     try {
       const {
-        email, name, verificationCode, providerId, serviceType,
+        email, name, providerId, serviceType,
         qualityRating, priceRating, availabilityRating, professionalismRating,
         rating, title, comment, displayNameOption = 'private'
       } = reviewData;
@@ -207,34 +207,13 @@ if (directMatch.length > 0) {
 }
 console.log(`🔄 Provider ID résolu: ${providerId} → ${actualProviderId}`);
 
-let fullName;
-{
-  // Vérifier que le token existe et a été utilisé récemment
-  const tokens = await connection.execute(`
-    SELECT reviewer_name FROM review_email_tokens
-    WHERE email = ? AND provider_id = ? AND service_type = ? AND verification_code = ?
-    AND used_at IS NOT NULL AND used_at > DATE_SUB(NOW(), INTERVAL 30 MINUTE)
-  `, [email, providerId, serviceType, verificationCode]);
-
-  if (tokens[0].length === 0) {
-    return {
-      success: false,
-      message: 'אימות נכשל - קוד לא תקין או פג תוקף'
-    };
-  }
-
-  const tokenName = (tokens[0][0].reviewer_name || '').trim();
-  if (!tokenName) {
-    // Ne jamais publier un avis sous "לקוח אנונימי" en silence quand le nom
-    // attendu est manquant -- forcer l'utilisateur à recommencer plutôt que
-    // de lui afficher un nom qu'il n'a pas choisi.
-    return {
-      success: false,
-      message: 'לא נמצא שם תקין לאימות זה - אנא בקש קוד אימות חדש'
-    };
-  }
-  fullName = tokenName;
+// Plus de vérification par email : les avis sont saisis par l'admin après appel au client.
+const fullName = String(name || '').trim();
+if (!fullName) {
+  return { success: false, message: 'יש להזין שם' };
 }
+// NULL (et non '') : la contrainte UNIQUE(reviewer_email, provider_id) autorise plusieurs NULL
+const reviewerEmail = (email || '').trim() || null;
 
 console.log('🔍 Nom complet récupéré:', fullName);
 console.log('🔍 Option d\'affichage:', displayNameOption);
@@ -267,7 +246,7 @@ if (displayNameOption === 'anonymous') {
     comment, is_verified, is_published, helpful_count, created_at
   ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE, 0, NOW())
 `, [
-  actualProviderId, email, reviewerName, serviceType,
+  actualProviderId, reviewerEmail, reviewerName, serviceType,
   rating,
   qualityRating ?? null,
   priceRating ?? null,
@@ -298,12 +277,6 @@ if (avgResult.length > 0) {
 }
 // JUSQU'ICI ↑
 
-// Nettoyer le token
-await connection.execute(`
-  DELETE FROM review_email_tokens
-  WHERE email = ? AND provider_id = ? AND verification_code = ?
-`, [email, providerId, verificationCode]);
-
         // NOUVEAU : Notification au prestataire pour tous les avis
         await Review.notifyProviderNewReview(actualProviderId, {
           rating,
@@ -318,7 +291,9 @@ await connection.execute(`
         });
 
         // Email confirmation au client
-        await emailService.sendReviewConfirmationEmail(email, reviewerName, serviceType);
+        if (reviewerEmail) {
+          await emailService.sendReviewConfirmationEmail(reviewerEmail, reviewerName, serviceType);
+        }
         
         return { 
           success: true, 

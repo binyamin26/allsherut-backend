@@ -5,6 +5,7 @@ const { query } = require('../config/database');
 const emailService = require('../services/emailService');
 const Review = require('../models/Review');
 const jwt = require('jsonwebtoken');
+const requireAdmin = require('../middleware/requireAdmin');
 
 const reviewVerificationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 heure
@@ -214,21 +215,20 @@ router.post('/verify-code', reviewCodeCheckLimiter, async (req, res) => {
 });
 
 // ROUTE 3: CRÉER L'AVIS APRÈS VÉRIFICATION (SIMPLIFIÉ - PUBLICATION IMMÉDIATE)
-router.post('/create', async (req, res) => {
+router.post('/create', requireAdmin, async (req, res) => {
   try {
     console.log('📝 Création avis avec publication immédiate');
     console.log('📋 Données reçues:', JSON.stringify(req.body, null, 2));
     
     const email = (req.body.email || '').trim();
-    const verificationCode = String(req.body.verificationCode || '').replace(/\D/g, '');
     const { name, providerId, serviceType, qualityRating, priceRating, availabilityRating, professionalismRating, title, comment, displayNameOption } = req.body;
 
-    // Validation des données obligatoires (le code email est toujours requis)
-    if (!email || !verificationCode || !providerId || !serviceType || !comment) {
+    // Validation des données obligatoires (plus de vérification email : avis saisis par l'admin)
+    if (!name || !providerId || !serviceType || !comment) {
       console.log('❌ ÉCHEC: Données manquantes');
       return res.status(400).json({
         success: false,
-        message: 'נתונים חסרים - נדרש אימייל, קוד, ספק, שירות והערה'
+        message: 'נתונים חסרים - נדרש שם, ספק, שירות והערה'
       });
     }
 
@@ -268,13 +268,12 @@ router.post('/create', async (req, res) => {
       });
     }
 
-    console.log(`⭐ Création avis ${globalRating}/10 pour provider ${providerId} par ${email}`);
+    console.log(`⭐ Création avis ${globalRating}/10 pour provider ${providerId} par ${email || name}`);
 
     // NOUVEAU SYSTÈME : CRÉATION SIMPLIFIÉE avec publication immédiate
     const result = await Review.createReview({
       email,
       name,
-      verificationCode,
       providerId,
       serviceType,
       qualityRating: normRating(qualityRating),
