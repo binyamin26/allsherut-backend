@@ -367,4 +367,112 @@ router.patch('/leads/:id/report', requireAdmin, async (req, res) => {
   }
 });
 
+// ───────────── Anciens clients à rappeler (pour recueillir un avis + une note) ─────────────
+// L'admin saisit, par prestataire, les numéros d'anciens clients à appeler. « Appelé » = suppression du contact.
+const CALLBACK_STATUSES = ['to_call', 'no_answer', 'call_later', 'wrong_number', 'refused'];
+let callbacksTableReady = null;
+const ensureCallbacksTable = () => {
+  if (!callbacksTableReady) {
+    callbacksTableReady = query(`CREATE TABLE IF NOT EXISTS provider_callbacks (
+      id INT PRIMARY KEY AUTO_INCREMENT,
+      provider_id INT NOT NULL,
+      phone VARCHAR(30) NOT NULL,
+      contact_name VARCHAR(100) NULL,
+      status VARCHAR(20) NOT NULL DEFAULT 'to_call',
+      note VARCHAR(500) NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_provider (provider_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`)
+      .catch(err => { callbacksTableReady = null; throw err; });
+  }
+  return callbacksTableReady;
+};
+const CALLBACK_COLS = `id, provider_id AS providerId, phone, contact_name AS name, status, note, created_at AS createdAt, updated_at AS updatedAt`;
+
+// GET /api/admin-stats/callbacks — tous les prestataires (avec leurs contacts à rappeler).
+router.get('/callbacks', requireAdmin, async (req, res) => {
+  try {
+    await ensureCallbacksTable();
+    const [providers, contacts] = await Promise.all([
+      query(`SELECT sp.id, sp.service_type AS service, sp.verification_status AS status, sp.is_active AS isActive,
+          u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails,
+          (SELECT COUNT(*) FROM reviews r WHERE r.provider_id = sp.id) AS reviewsCount
+        FROM service_providers sp JOIN users u ON u.id = sp.user_id
+        ORDER BY sp.id DESC LIMIT 5000`),
+      query(`SELECT ${CALLBACK_COLS} FROM provider_callbacks ORDER BY created_at ASC LIMIT 10000`)
+    ]);
+    res.json({
+      success: true,
+      providers: providers.map(r => ({
+        id: r.id, name: displayName(r), service: r.service, status: r.status, active: !!r.isActive,
+        reviewsCount: Number(r.reviewsCount) || 0, link: `https://allsherut.com/review/${r.id}`
+      })),
+      contacts
+    });
+  } catch (error) {
+    console.error('❌ admin callbacks:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// POST /api/admin-stats/callbacks — Body: { providerId, phone, name? }
+router.post('/callbacks', requireAdmin, async (req, res) => {
+  try {
+    const providerId = parseInt(req.body.providerId, 10);
+    const phone = String(req.body.phone || '').trim().slice(0, 30);
+    const name = String(req.body.name || '').trim().slice(0, 100);
+    const digits = phone.replace(/\D/g, '');
+    if (!providerId || digits.length < 7 || digits.length > 15) {
+      return res.status(400).json({ success: false, message: 'Invalid payload' });
+    }
+    await ensureCallbacksTable();
+    const found = await query('SELECT id FROM service_providers WHERE id = ?', [providerId]);
+    if (!found.length) return res.status(404).json({ success: false, message: 'Provider not found' });
+    const result = await query('INSERT INTO provider_callbacks (provider_id, phone, contact_name) VALUES (?, ?, ?)', [providerId, phone, name || null]);
+    const [contact] = await query(`SELECT ${CALLBACK_COLS} FROM provider_callbacks WHERE id = ?`, [result.insertId]);
+    res.json({ success: true, contact });
+  } catch (error) {
+    console.error('❌ admin callbacks add:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// PATCH /api/admin-stats/callbacks/:id — Body: { status?, note? }
+router.patch('/callbacks/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    const { status, note } = req.body;
+    if (!id || (status !== undefined && !CALLBACK_STATUSES.includes(status)) || (note != null && typeof note !== 'string')) {
+      return res.status(400).json({ success: false, message: 'Invalid payload' });
+    }
+    await ensureCallbacksTable();
+    const sets = []; const params = [];
+    if (status !== undefined) { sets.push('status = ?'); params.push(status); }
+    if (note !== undefined) { sets.push('note = ?'); params.push(String(note).trim().slice(0, 500) || null); }
+    if (!sets.length) return res.status(400).json({ success: false, message: 'Nothing to update' });
+    const result = await query(`UPDATE provider_callbacks SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
+    if (!result.affectedRows) return res.status(404).json({ success: false, message: 'Contact not found' });
+    const [contact] = await query(`SELECT ${CALLBACK_COLS} FROM provider_callbacks WHERE id = ?`, [id]);
+    res.json({ success: true, contact });
+  } catch (error) {
+    console.error('❌ admin callbacks update:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
+// DELETE /api/admin-stats/callbacks/:id — contact déjà appelé
+router.delete('/callbacks/:id', requireAdmin, async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ success: false, message: 'Invalid id' });
+    await ensureCallbacksTable();
+    await query('DELETE FROM provider_callbacks WHERE id = ?', [id]);
+    res.json({ success: true });
+  } catch (error) {
+    console.error('❌ admin callbacks delete:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
 module.exports = router;
