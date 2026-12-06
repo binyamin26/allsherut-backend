@@ -288,7 +288,7 @@ router.patch('/leads/:id/reason', requireAdmin, async (req, res) => {
   }
 });
 
-// GET /api/admin-stats/providers-with-leads — tous les prestataires ayant reçu au moins un lead (depuis le début du site),
+// GET /api/admin-stats/providers-with-leads — tous les prestataires ayant reçu au moins un lead AVEC numéro client (les anciens leads sans numéro sont masqués),
 // avec le détail des statuts. Le plus récemment contacté d'abord.
 router.get('/providers-with-leads', requireAdmin, async (req, res) => {
   try {
@@ -305,6 +305,7 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
+      WHERE cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> ''
       GROUP BY sp.id, sp.service_type, sp.is_active, sp.verification_status, sp.service_details, u.first_name, u.last_name, u.phone
       ORDER BY lastAt DESC
       LIMIT 2000`);
@@ -333,7 +334,7 @@ router.get('/provider-leads/:providerId', requireAdmin, async (req, res) => {
       `SELECT id, click_type AS type, client_phone AS clientPhone, clicked_at AS clickedAt,
         outcome, outcome_note AS providerNote, outcome_at AS outcomeAt,
         admin_reason AS adminReason, admin_reason_at AS adminReasonAt
-      FROM contact_clicks WHERE provider_id = ? ORDER BY clicked_at DESC LIMIT 100`, [providerId]);
+      FROM contact_clicks WHERE provider_id = ? AND client_phone IS NOT NULL AND TRIM(client_phone) <> '' ORDER BY clicked_at DESC LIMIT 100`, [providerId]);
     res.json({ success: true, leads });
   } catch (error) {
     console.error('❌ admin provider-leads:', error.message);
