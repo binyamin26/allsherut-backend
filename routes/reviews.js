@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const { query } = require('../config/database');
-const { isAdminRequest } = require('../middleware/requireAdmin');
+const requireAdmin = require('../middleware/requireAdmin');
 const emailService = require('../services/emailService');
 const Review = require('../models/Review');
 const jwt = require('jsonwebtoken');
@@ -11,16 +11,6 @@ const reviewVerificationLimiter = rateLimit({
   windowMs: 60 * 60 * 1000, // 1 heure
   max: 10,
   message: { success: false, message: 'יותר מדי בקשות אימות. נסה שוב בעוד שעה' },
-  standardHeaders: true,
-  legacyHeaders: false
-});
-
-// Création d'avis publique (plus de code email) : limite anti-spam par IP
-const reviewCreateLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  max: 5,
-  skip: (req) => isAdminRequest(req), // l'admin saisit autant d'avis qu'il veut
-  message: { success: false, message: 'יותר מדי ביקורות מכתובת זו. נסה שוב מאוחר יותר' },
   standardHeaders: true,
   legacyHeaders: false
 });
@@ -225,7 +215,7 @@ router.post('/verify-code', reviewCodeCheckLimiter, async (req, res) => {
 });
 
 // ROUTE 3: CRÉER L'AVIS APRÈS VÉRIFICATION (SIMPLIFIÉ - PUBLICATION IMMÉDIATE)
-router.post('/create', reviewCreateLimiter, async (req, res) => {
+router.post('/create', requireAdmin, async (req, res) => {
   try {
     console.log('📝 Création avis avec publication immédiate');
     console.log('📋 Données reçues:', JSON.stringify(req.body, null, 2));
