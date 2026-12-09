@@ -6,6 +6,7 @@ const User = require('../models/User');
 const TrialHistory = require('../models/TrialHistory');
 const emailService = require('../services/emailService');
 const { authenticateToken, generateToken } = require('../middleware/authMiddleware');
+const { verifyMagicToken } = require('../utils/magicLink');
 const config = require('../config/config');
 
 
@@ -715,6 +716,40 @@ router.post('/login', authLimiter, [
     }
 
     res.serverError(error);
+  }
+});
+
+// =============================================
+// POST /api/auth/magic-login
+// Connexion par lien magique (rappels profil incomplet) : réservé aux prestataires
+// =============================================
+router.post('/magic-login', authLimiter, async (req, res) => {
+  try {
+    const { token } = req.body || {};
+    if (typeof token !== 'string' || token.length > 1000) {
+      return res.status(400).json({ success: false, code: 'invalid', message: 'Invalid link' });
+    }
+    let userId;
+    try {
+      userId = verifyMagicToken(token);
+    } catch (e) {
+      const expired = e.name === 'TokenExpiredError';
+      return res.status(401).json({ success: false, code: expired ? 'expired' : 'invalid', message: expired ? 'Link expired' : 'Invalid link' });
+    }
+    const user = await User.findById(userId);
+    if (!user || user.role !== 'provider') {
+      return res.status(401).json({ success: false, code: 'invalid', message: 'Invalid link' });
+    }
+    const sessionToken = generateToken(user.id, user.email, user.role);
+    const responseData = user.toJSON();
+    responseData.providerProfile = await user.getFullProviderProfile();
+    const services = await query('SELECT DISTINCT service_type FROM service_providers WHERE user_id = ? AND is_active = TRUE', [user.id]);
+    responseData.services = services.map(s => s.service_type);
+    console.log('🔗 magic-login OK user', user.id);
+    res.json({ success: true, data: { user: responseData, token: sessionToken } });
+  } catch (error) {
+    console.error('❌ magic-login:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
   }
 });
 
