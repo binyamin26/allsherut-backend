@@ -148,6 +148,74 @@ router.get('/', requireAdmin, async (req, res) => {
   }
 });
 
+// GET /api/admin-stats/kpi-details?kind=leads|unique|closings|providers&days=30
+// Détail derrière chaque carte du dashboard (mêmes périodes que /api/admin-stats).
+router.get('/kpi-details', requireAdmin, async (req, res) => {
+  try {
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 7), 365);
+    const kind = String(req.query.kind || '');
+    const since = days - 1;
+    const LIMIT = 1000;
+    await ensureOutcomeColumns().catch(() => {});
+
+    const leadCols = `cc.id, cc.click_type AS type, cc.source, cc.client_phone AS clientPhone, cc.clicked_at AS at,
+        cc.outcome, cc.outcome_at AS outcomeAt, sp.id AS providerId, sp.service_type AS service,
+        u.first_name AS firstName, u.last_name AS lastName, sp.service_details AS serviceDetails`;
+    const leadFrom = `FROM contact_clicks cc
+        LEFT JOIN service_providers sp ON sp.id = cc.provider_id
+        LEFT JOIN users u ON u.id = sp.user_id`;
+    const mapLead = ({ firstName, lastName, serviceDetails, ...r }) => ({
+      ...r, provider: displayName({ firstName, lastName, serviceDetails })
+    });
+
+    if (kind === 'leads' || kind === 'closings') {
+      const rows = await query(
+        `SELECT ${leadCols} ${leadFrom}
+         WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) ${kind === 'closings' ? "AND cc.outcome = 'closed'" : ''}
+         ORDER BY cc.clicked_at DESC LIMIT ${LIMIT}`, [since]);
+      return res.json({ success: true, kind, rows: rows.map(mapLead) });
+    }
+
+    if (kind === 'unique') {
+      const rows = await query(
+        `SELECT ${leadCols} ${leadFrom}
+         WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+           AND cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> ''
+         ORDER BY cc.clicked_at DESC LIMIT 5000`, [since]);
+      const byPhone = new Map();
+      for (const r of rows.map(mapLead)) {
+        let c = byPhone.get(r.clientPhone);
+        if (!c) { c = { phone: r.clientPhone, leads: 0, lastAt: r.at, closed: 0, providers: [] }; byPhone.set(r.clientPhone, c); }
+        c.leads += 1;
+        if (r.outcome === 'closed') c.closed += 1;
+        if (r.provider && !c.providers.some(p => p.id === r.providerId)) {
+          c.providers.push({ id: r.providerId, name: r.provider, service: r.service });
+        }
+      }
+      return res.json({ success: true, kind, rows: [...byPhone.values()].slice(0, LIMIT) });
+    }
+
+    if (kind === 'providers') {
+      const rows = await query(
+        `SELECT u.id AS userId, u.first_name AS firstName, u.last_name AS lastName, u.phone, u.created_at AS at,
+           sp.id AS providerId, sp.service_type AS service, sp.verification_status AS status, sp.service_details AS serviceDetails
+         FROM users u
+         LEFT JOIN service_providers sp ON sp.user_id = u.id
+         WHERE u.role = 'provider' AND u.created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+         ORDER BY u.created_at DESC LIMIT ${LIMIT}`, [since]);
+      return res.json({
+        success: true, kind,
+        rows: rows.map(({ firstName, lastName, serviceDetails, ...r }) => ({ ...r, name: displayName({ firstName, lastName, serviceDetails }) }))
+      });
+    }
+
+    res.status(400).json({ success: false, message: 'Invalid kind' });
+  } catch (error) {
+    console.error('❌ admin kpi-details:', error.message);
+    res.status(500).json({ success: false, message: 'Server error' });
+  }
+});
+
 // GET /api/admin-stats/lead-reports — comptes rendus des leads, prestataire par prestataire
 // (uniquement les leads reçus depuis REPORT_START : remise à zéro)
 router.get('/lead-reports', requireAdmin, async (req, res) => {
