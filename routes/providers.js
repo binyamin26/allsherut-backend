@@ -5,6 +5,7 @@ const { query } = require('../config/database');
 const ErrorHandler = require('../utils/ErrorHandler');
 const { MESSAGES, DEV_LOGS, getServiceLabel } = require('../constants/messages');
 const ResponseHelper = require('../utils/responseHelper');
+const { isAdminRequest } = require('../middleware/requireAdmin');
 const gallerySections = require('../utils/gallerySections');
 
 // =============================================
@@ -516,12 +517,14 @@ router.get('/:id', async (req, res) => {
   WHERE sp.id = ?
     AND sp.is_active = TRUE
     AND u.is_active = TRUE
-    AND sp.verification_status = 'verified'
+    AND (sp.verification_status = 'verified' OR (sp.verification_status = 'pending' AND ?))
 
   GROUP BY sp.id, u.id
 `;
 
-    const provider = await query(providerQuery, [providerId]);
+    // L'admin peut ouvrir les profils en attente de validation
+    const adminView = await isAdminRequest(req);
+    const provider = await query(providerQuery, [providerId, adminView ? 1 : 0]);
 
     // Gestion provider non trouvé
     if (provider.length === 0) {

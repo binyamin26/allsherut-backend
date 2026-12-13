@@ -5,6 +5,7 @@ const { query } = require('../config/database');
 const ErrorHandler = require('../utils/ErrorHandler');
 const { MESSAGES, DEV_LOGS, getServiceLabel } = require('../constants/messages');
 const ResponseHelper = require('../utils/responseHelper');
+const { isAdminRequest } = require('../middleware/requireAdmin');
 
 // Middleware pour les réponses standardisées
 router.use(ResponseHelper.middleware);
@@ -485,7 +486,9 @@ const validServices = ['babysitting', 'cleaning', 'gardening', 'petcare', 'tutor
     const offset = (pageNum - 1) * limitNum;
 
     // Construction de la requête WHERE - CONDITIONS DE BASE
-    let whereConditions = [`u.role = 'provider'`, `u.is_active = 1`, `sp.is_active = 1`, `sp.verification_status = 'verified'`];
+    // L'admin voit aussi les profils en attente de validation (marqués sur la carte côté frontend)
+    const adminView = verified !== 'true' && await isAdminRequest(req);
+    let whereConditions = [`u.role = 'provider'`, `u.is_active = 1`, `sp.is_active = 1`, adminView ? `sp.verification_status IN ('verified', 'pending')` : `sp.verification_status = 'verified'`];
     const params = [];
 
     // Application des filtres BASIQUES
