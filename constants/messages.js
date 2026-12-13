@@ -166,7 +166,8 @@ const MESSAGES = {
       accountant: 'רואה חשבון',
       osteopath: 'אוסטאופת',
       acupuncture: 'דיקור סיני',
-      massage: 'עיסוי'
+      massage: 'עיסוי',
+      water_systems: 'מערכות מים וסינון'
     },
     
     ROLES: {
