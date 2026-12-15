@@ -15,6 +15,17 @@ function isPricingRequired(serviceType) {
   return !PRICING_NOT_REQUIRED_SERVICES.includes(serviceType);
 }
 
+// Description auto-générée à l'inscription ("ספק <clé du service> מקצועי") : n'est pas une vraie description.
+// Garder aligné avec src/utils/autoDescription.js (frontend).
+const AUTO_DESCRIPTION_RE = /^ספק\s+\S+\s+מקצועי$/;
+function isAutoDescription(text) {
+  return AUTO_DESCRIPTION_RE.test(String(text || '').trim());
+}
+function realDescriptionLength(text) {
+  const t = String(text || '').trim();
+  return t && !AUTO_DESCRIPTION_RE.test(t) ? t.length : 0;
+}
+
 function parseJsonArray(value) {
   if (!value) return [];
   if (Array.isArray(value)) return value;
@@ -46,7 +57,7 @@ function isProfileComplete({ profile_image, profile_images, service_details, ser
   // À l'inscription, l'expérience est stockée dans la colonne experience_years et sous la clé `experience`
   // du JSON ; depuis le dashboard, sous service_details.experience_years. On accepte les trois.
   const hasExperience = Number(details.experience_years) > 0 || Number(details.experience) > 0 || Number(experience_years) > 0;
-  const hasDescription = !!(details.description || '').trim();
+  const hasDescription = realDescriptionLength(details.description) > 0;
   const hasLanguages = parseJsonArray(details.languages).length > 0;
 
   const pricingOk = hasPricing === undefined || !isPricingRequired(service_type) || hasPricing === true;
@@ -117,4 +128,4 @@ async function autoVerifyProviderIfComplete(runQuery, whereSql, whereParams) {
   return true;
 }
 
-module.exports = { isProfileComplete, autoVerifyProviderIfComplete, isPricingRequired, PRICING_NOT_REQUIRED_SERVICES };
+module.exports = { isAutoDescription, realDescriptionLength, isProfileComplete, autoVerifyProviderIfComplete, isPricingRequired, PRICING_NOT_REQUIRED_SERVICES };

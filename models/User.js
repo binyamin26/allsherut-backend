@@ -99,7 +99,7 @@ if (userData.role === 'provider') {
     `, [
       existingUser.id,
       userData.serviceType,
-      `ספק ${userData.serviceType} מקצועי`,
+      '',
       0,
       null,
       true,
@@ -186,7 +186,7 @@ if (userData.role === 'provider') {
           `, [
             userId,
             userData.serviceType || userData.service_type,
-            `ספק ${userData.serviceType || userData.service_type} מקצועי`,
+            '',
             0,
             null,
             true,
