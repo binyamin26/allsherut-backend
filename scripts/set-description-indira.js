@@ -8,7 +8,7 @@ Psychothérapeute depuis 30 ans et danse-thérapeute depuis 40 ans.
 J'ai été madrera en mouvement de jeunesse (DEJJ) très tôt !
 Également coiffeuse.
 Plusieurs casquettes, plusieurs compétences, toutes avec diplômes et expérience.`;
-const HE = `אני נאני דינמית, אמא לשני ילדים בוגרים וסבתא.
+const HE = `אני בייביסיטר דינמית, אמא לשני ילדים בוגרים וסבתא.
 בעברי מחנכת מיוחדת, ובמשך 15 שנה הדרכתי והכשרתי בבתי ספר להכשרת מחנכים מיוחדים.
 פסיכותרפיסטית כבר 30 שנה ומטפלת בריקוד כבר 40 שנה.
 הייתי מדריכה בתנועת נוער (DEJJ) כבר בגיל צעיר מאוד!
