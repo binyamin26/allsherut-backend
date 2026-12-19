@@ -192,6 +192,7 @@ app.use('/api/contact-clicks', require('./routes/contactClicks'));
 app.use('/api/whatsapp', require('./routes/whatsapp'));
 app.use('/api/admin-stats', require('./routes/adminStats'));
 app.use('/api/admin-social', require('./routes/adminSocial'));
+app.use('/api/admin-traffic', require('./routes/adminTraffic'));
 
 // =============================================
 // 🆕 ROUTES PREMIUM PROTÉGÉES PAR ABONNEMENT

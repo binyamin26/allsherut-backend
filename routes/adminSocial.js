@@ -26,6 +26,15 @@ async function safe(fn) {
   try { return { ok: true, ...(await fn()) }; } catch (e) { return { ok: false, error: e.message }; }
 }
 
+// Serie quotidienne d'une metrique d'insights sur 28 jours : [{date, value}]
+async function dailySeries(id, metric, extra = {}) {
+  const until = Math.floor(Date.now() / 1000);
+  const since = until - 28 * 86400;
+  const r = await graph(`/${id}/insights`, { metric, period: 'day', since: String(since), until: String(until), ...extra });
+  const vals = r.data?.[0]?.values || [];
+  return { series: vals.map(v => ({ date: String(v.end_time).slice(0, 10), value: typeof v.value === 'number' ? v.value : 0 })) };
+}
+
 async function facebook() {
   const page = await graph(`/${PAGE_ID}`, { fields: 'name,fan_count,followers_count' });
   // Meta refuse "comments" sans pages_read_user_content : on essaie du plus riche au plus simple
@@ -53,10 +62,14 @@ async function facebook() {
       })),
     };
   });
+  const views = await safe(() => dailySeries(PAGE_ID, 'page_media_view'));
+  const follows = await safe(() => dailySeries(PAGE_ID, 'page_follows'));
   return {
     name: page.name,
     followers: page.followers_count ?? page.fan_count ?? 0,
     posts,
+    views,
+    follows,
   };
 }
 
@@ -93,12 +106,16 @@ async function instagram() {
     }));
     return { items };
   });
+  const reach = await safe(() => dailySeries(IG_ID, 'reach'));
+  const followerGrowth = await safe(() => dailySeries(IG_ID, 'follower_count'));
   return {
     username: acc.username,
     followers: acc.followers_count || 0,
     following: acc.follows_count || 0,
     mediaCount: acc.media_count || 0,
     media,
+    reach,
+    followerGrowth,
   };
 }
 
