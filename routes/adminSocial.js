@@ -28,11 +28,19 @@ async function safe(fn) {
 
 async function facebook() {
   const page = await graph(`/${PAGE_ID}`, { fields: 'name,fan_count,followers_count' });
+  // Meta refuse "comments" sans pages_read_user_content : on essaie du plus riche au plus simple
+  const FIELD_SETS = [
+    'message,created_time,permalink_url,full_picture,reactions.summary(true).limit(0),shares',
+    'message,created_time,permalink_url,full_picture,shares',
+    'message,created_time,permalink_url',
+  ];
   const posts = await safe(async () => {
-    const r = await graph(`/${PAGE_ID}/published_posts`, {
-      fields: 'message,created_time,permalink_url,full_picture,reactions.summary(true).limit(0),comments.summary(true).limit(0),shares',
-      limit: '20',
-    });
+    let r = null, lastErr = null;
+    for (const fields of FIELD_SETS) {
+      try { r = await graph(`/${PAGE_ID}/published_posts`, { fields, limit: '20' }); break; }
+      catch (e) { lastErr = e; }
+    }
+    if (!r) throw lastErr;
     return {
       items: (r.data || []).map(p => ({
         id: p.id,
@@ -40,9 +48,8 @@ async function facebook() {
         at: p.created_time,
         url: p.permalink_url,
         image: p.full_picture || null,
-        reactions: p.reactions?.summary?.total_count || 0,
-        comments: p.comments?.summary?.total_count || 0,
-        shares: p.shares?.count || 0,
+        reactions: p.reactions ? (p.reactions.summary?.total_count || 0) : null,
+        shares: p.shares ? (p.shares.count || 0) : 0,
       })),
     };
   });
