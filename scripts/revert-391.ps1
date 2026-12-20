@@ -1,4 +1,4 @@
-# Prestataire 391 : retour au nom d origine (Abigail & Shira) + suppression des 4 prix ajoutes par erreur.
+# Prestataire 391 : retour au nom d origine (Abigail & Shira).
 # Met a jour users.first_name/last_name ET service_details.
 # Met a jour users.first_name/last_name ET service_details.service_first_name/service_last_name.
 # Hebreu construit via String.fromCharCode : ce fichier est 100% ASCII (evite le mojibake).
@@ -58,9 +58,6 @@ const LAST  = '';
     if (DRY) { console.log('--dry : rien ecrit.'); return; }
     await query('UPDATE users SET first_name = ?, last_name = ?, updated_at = NOW() WHERE id = ?', [FIRST, LAST, p.user_id]);
     await query('UPDATE service_providers SET service_details = ?, updated_at = NOW() WHERE id = ?', [JSON.stringify(details), PROVIDER_ID]);
-    const pr = await query('SELECT id FROM provider_pricing WHERE provider_id = ?', [PROVIDER_ID]);
-    console.log('Prix a supprimer : ' + pr.length);
-    if (pr.length === 4) { await query('DELETE FROM provider_pricing WHERE provider_id = ?', [PROVIDER_ID]); console.log('Prix supprimes.'); } else { console.log('Attendu 4 prix : non supprimes.'); }
     console.log('OK - nom ecrit.');
   } catch (e) { console.error('Erreur :', e.message); process.exitCode = 1; }
   finally { await closePool(); }
