@@ -139,6 +139,8 @@ app.use('/api/health', require('./routes/health'));
 app.use('/api/services', require('./routes/services'));
 app.use('/api/location', require('./routes/location'));
 app.use('/api/contact', require('./routes/contact'));
+app.use('/api/provider-leads', require('./routes/providerLead'));
+app.use('/api/provider-references', require('./routes/providerReferences'));
 app.use('/api/client-errors', require('./routes/clientErrors'));
 
 // Authentification
@@ -370,6 +372,14 @@ const runMigrations = async () => {
     ['contact_clicks source column', `ALTER TABLE contact_clicks ADD COLUMN source ENUM('service','recruitment') NOT NULL DEFAULT 'service' AFTER click_type`],
     ['users whatsapp_phone column', `ALTER TABLE users ADD COLUMN whatsapp_phone VARCHAR(20) NULL`],
     ['users no_whatsapp column', `ALTER TABLE users ADD COLUMN no_whatsapp TINYINT(1) NOT NULL DEFAULT 0`],
+    ['provider_references table', `CREATE TABLE IF NOT EXISTS provider_references (
+      id INT PRIMARY KEY AUTO_INCREMENT,
+      user_id INT NOT NULL,
+      name VARCHAR(80) NOT NULL,
+      phone VARCHAR(20) NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_user_id (user_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`],
     ['provider_responses table',`CREATE TABLE IF NOT EXISTS provider_responses (
       id INT PRIMARY KEY AUTO_INCREMENT,
       review_id INT NOT NULL,

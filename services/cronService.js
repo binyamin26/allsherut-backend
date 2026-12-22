@@ -15,6 +15,16 @@ class SubscriptionCronService {
       }
     });
 
+    // Déblocage automatique des nouveaux prestataires qui ont atteint 5 avis + profil complet
+    cron.schedule('*/10 * * * *', async () => {
+      try {
+        const { unlockEligibleProviders } = require('../utils/profileCompleteness');
+        await unlockEligibleProviders(query);
+      } catch (e) {
+        console.error('[CRON] déblocage 5 avis error:', e.message);
+      }
+    });
+
     cron.schedule('0 2 * * *', async () => {
       console.log('[CRON] Vérification des abonnements - ' + new Date().toISOString());
 

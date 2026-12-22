@@ -2,6 +2,7 @@ const { Resend } = require('resend');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config/config');
+const { isTestEmail } = require('../utils/testAccounts');
 
 const resend = new Resend(process.env.RESEND_API_KEY);
 const FROM = 'AllSherut <contact@allsherut.com>';
@@ -670,6 +671,8 @@ getEmailHeader(subtitle = '') {
   }
 
   async sendNewProviderNotificationEmail({ providerId, name, phone, email, serviceType, isAdditionalService }) {
+    // Compte de test (e-mail contenant binou/test) : aucune alerte admin
+    if (isTestEmail(email)) { console.log('[email] alerte admin ignorée (compte de test)'); return { success: true, skipped: 'test' }; }
     const adminEmail = process.env.ADMIN_EMAIL || 'allsherutcontact@gmail.com';
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
 
@@ -689,7 +692,59 @@ getEmailHeader(subtitle = '') {
     );
   }
 
+  // Clients de référence donnés par un prestataire (pour la vérification manuelle). Privé : jamais affiché sur le site.
+  async sendProviderReferencesEmail({ name, phone, email, serviceType, references }) {
+    // Compte de test (e-mail contenant binou/test) : aucune alerte admin
+    if (isTestEmail(email)) { console.log('[email] alerte admin ignorée (compte de test)'); return { success: true, skipped: 'test' }; }
+    const adminEmail = process.env.ADMIN_EMAIL || 'allsherutcontact@gmail.com';
+    const esc = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const rows = references.map((r, i) => this._contactField(`לקוח ${i + 1}`, `${esc(r.name)} &nbsp;|&nbsp; <a href="tel:${esc(r.phone)}" style="color: #2F80ED; text-decoration: none; font-weight: 700;">${esc(r.phone)}</a>`)).join('');
+    const html = `
+      ${this.getEmailHeader('⭐ לקוחות מומלצים לאימות פרופיל')}
+          <div style="padding: 40px; direction: rtl;">
+            ${this._contactField('ספק', esc(name))}
+            ${this._contactField('טלפון', esc(phone))}
+            ${this._contactField('אימייל', esc(email))}
+            ${this._contactField('תחום', esc(serviceType))}
+            <h3 style="margin: 24px 0 8px; color:#0f2a44;">לקוחות מומלצים (${references.length})</h3>
+            ${rows}
+          </div>
+      ${this.getEmailFooter()}
+    `;
+    return this._sendMail(adminEmail, `⭐ לקוחות מומלצים - ${name}`, html);
+  }
+
+  // Lead depuis la page /join : quelqu'un veut s'inscrire (aucun compte créé). Les champs viennent d'un visiteur : on les échappe.
+  async sendProviderLeadEmail({ name, phone, email, serviceType, serviceLabel, language }) {
+    // Compte de test (e-mail contenant binou/test) : aucune alerte admin
+    if (isTestEmail(email)) { console.log('[email] alerte admin ignorée (compte de test)'); return { success: true, skipped: 'test' }; }
+    const adminEmail = process.env.ADMIN_EMAIL || 'allsherutcontact@gmail.com';
+    const esc = (v) => String(v || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const timestamp = new Date().toLocaleString('he-IL', {
+      timeZone: 'Asia/Jerusalem', year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+    const waPhone = String(phone).replace(/^\+/, '').replace(/^0/, '972');
+    const html = `
+      ${this.getEmailHeader('🆕 מישהו התחיל הרשמה כספק')}
+          <div style="padding: 40px; direction: rtl;">
+            <div style="background: #fffbeb; border-right: 3px solid #f59e0b; color: #92400e; padding: 12px 18px; border-radius: 10px; margin-bottom: 25px; font-size: 14px; font-weight: 600;">
+              📅 התקבל ב: ${timestamp}
+            </div>
+            ${this._contactField('שם', esc(name))}
+            ${this._contactField('טלפון', `<a href="tel:${esc(phone)}" style="color: #2F80ED; text-decoration: none; font-weight: 700;">${esc(phone)}</a> &nbsp;|&nbsp; <a href="https://wa.me/${esc(waPhone)}" style="color: #16a34a; text-decoration: none; font-weight: 700;">WhatsApp</a>`)}
+            ${this._contactField('אימייל', `<a href="mailto:${esc(email)}" style="color: #1A5490; text-decoration: none;">${esc(email)}</a>`)}
+            ${this._contactField('תחום', esc(serviceLabel ? `${serviceLabel} (${serviceType})` : serviceType))}
+            ${language ? this._contactField('שפת הדף', esc(language)) : ''}
+            <p style="color:#64748b; font-size:13px; margin-top:20px;">שלב 1 של ההרשמה מדף /join. הוא ממשיך עכשיו לשלב 2 (סיסמה והשלמת הכרטיס). אם לא יסיים, יש לך את פרטי הקשר שלו.</p>
+          </div>
+      ${this.getEmailFooter()}
+    `;
+    return this._sendMail(adminEmail, `🆕 התחיל הרשמה - ${name}`, html);
+  }
+
   async sendProfileCompletedNotificationEmail({ name, phone, email, serviceType }) {
+    // Compte de test (e-mail contenant binou/test) : aucune alerte admin
+    if (isTestEmail(email)) { console.log('[email] alerte admin ignorée (compte de test)'); return { success: true, skipped: 'test' }; }
     // Adresse demandée explicitement pour cette notification (indépendante d'ADMIN_EMAIL)
     const notifyEmail = 'allsherutcontact@gmail.com';
     return this._sendMail(

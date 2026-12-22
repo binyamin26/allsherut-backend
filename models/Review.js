@@ -286,6 +286,14 @@ if (avgResult.length > 0) {
 }
 // JUSQU'ICI ↑
 
+        // Déblocage automatique d'un nouveau prestataire qui atteint 5 avis (ne doit jamais faire échouer l'avis)
+        try {
+          const { unlockProviderIfEligible } = require('../utils/profileCompleteness');
+          await unlockProviderIfEligible(async (sql, params) => (await connection.execute(sql, params))[0], actualProviderId);
+        } catch (unlockErr) {
+          console.error('Déblocage 5 avis échoué:', unlockErr.message);
+        }
+
         // NOUVEAU : Notification au prestataire pour tous les avis
         await Review.notifyProviderNewReview(actualProviderId, {
           rating,

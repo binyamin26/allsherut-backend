@@ -153,6 +153,7 @@ router.put('/my', authenticateToken, async (req, res) => {
     try {
       const { autoVerifyProviderIfComplete } = require('../utils/profileCompleteness');
       await autoVerifyProviderIfComplete(query, 'id = ?', [providerId]);
+      await require('../utils/profileCompleteness').unlockProviderIfEligible(query, providerId);
       const st = await query('SELECT verification_status FROM service_providers WHERE id = ?', [providerId]);
       verificationStatus = st[0]?.verification_status;
     } catch (verifyErr) {

@@ -3,6 +3,9 @@ const router = express.Router();
 const { query } = require('../config/database');
 const requireAdmin = require('../middleware/requireAdmin');
 const { OUTCOMES, OVERDUE_HOURS, REPORT_START, ensureOutcomeColumns } = require('../utils/leadReport');
+const { notTestUserSql, notTestClickSql } = require('../utils/testAccounts');
+const NOT_TEST_CLICK = notTestClickSql('cc');        // clics (alias cc)
+const NOT_TEST_CLICK_BARE = notTestClickSql('contact_clicks'); // clics sans alias
 
 // Nom affiché d'un prestataire : celui de la fiche (service_first_name / service_last_name, comme la carte publique),
 // sinon le nom du compte. Les requêtes fournissent firstName, lastName et serviceDetails.
@@ -51,24 +54,24 @@ router.get('/', requireAdmin, async (req, res) => {
           SUM(click_type = 'call') AS calls,
           SUM(click_type = 'whatsapp') AS whatsapp,
           SUM(client_phone IS NOT NULL) AS withPhone
-        FROM contact_clicks`),
+        FROM contact_clicks WHERE ${NOT_TEST_CLICK_BARE}`),
       query(`SELECT DATE_FORMAT(clicked_at, '%Y-%m-%d') AS d,
           COUNT(*) AS total,
           SUM(click_type = 'call') AS calls,
           SUM(click_type = 'whatsapp') AS whatsapp
         FROM contact_clicks
-        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK_BARE}
         GROUP BY d`, [days - 1]),
       query(`SELECT sp.service_type AS service, COUNT(*) AS clicks
         FROM contact_clicks cc JOIN service_providers sp ON sp.id = cc.provider_id
-        WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK}
         GROUP BY sp.service_type ORDER BY clicks DESC LIMIT 15`, [days - 1]),
       query(`SELECT sp.id, sp.service_type AS service,
           CONCAT(u.first_name, ' ', u.last_name) AS name, COUNT(*) AS clicks
         FROM contact_clicks cc
         JOIN service_providers sp ON sp.id = cc.provider_id
         JOIN users u ON u.id = sp.user_id
-        WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK}
         GROUP BY sp.id, sp.service_type, u.first_name, u.last_name
         ORDER BY clicks DESC LIMIT 10`, [days - 1]),
       query(`SELECT cc.id, cc.click_type AS type, cc.source, cc.client_phone AS clientPhone,
@@ -77,34 +80,35 @@ router.get('/', requireAdmin, async (req, res) => {
         FROM contact_clicks cc
         LEFT JOIN service_providers sp ON sp.id = cc.provider_id
         LEFT JOIN users u ON u.id = sp.user_id
+        WHERE ${NOT_TEST_CLICK}
         ORDER BY cc.id DESC LIMIT 200`),
       query(`SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS d,
           SUM(role = 'provider') AS providers,
           SUM(role <> 'provider') AS clients
-        FROM users
-        WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+        FROM users u
+        WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${notTestUserSql('u')}
         GROUP BY d`, [days - 1]),
       query(`SELECT verification_status AS status, COUNT(*) AS n
-        FROM service_providers GROUP BY verification_status`),
-      query(`SELECT COUNT(*) AS users, SUM(role = 'provider') AS providers FROM users`),
+        FROM service_providers sp JOIN users u ON u.id = sp.user_id WHERE ${notTestUserSql('u')} GROUP BY verification_status`),
+      query(`SELECT COUNT(*) AS users, SUM(role = 'provider') AS providers FROM users u WHERE ${notTestUserSql('u')}`),
       // période précédente (même durée, juste avant) pour calculer l'évolution
       query(`SELECT COUNT(*) AS n FROM contact_clicks
         WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
-          AND clicked_at < DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days * 2 - 1, days - 1]),
+          AND clicked_at < DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK_BARE}`, [days * 2 - 1, days - 1]),
       query(`SELECT SUM(role = 'provider') AS providers, SUM(role <> 'provider') AS clients
-        FROM users
+        FROM users u
         WHERE created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
-          AND created_at < DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days * 2 - 1, days - 1]),
+          AND created_at < DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${notTestUserSql('u')}`, [days * 2 - 1, days - 1]),
       query(`SELECT COUNT(DISTINCT client_phone) AS n FROM contact_clicks
-        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days - 1]),
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK_BARE}`, [days - 1]),
       // conclusions (סגירות) : leads de la période que le prestataire a déclarés « conclu » + nb de comptes rendus reçus
       query(`SELECT SUM(outcome = 'closed') AS closed, SUM(outcome IS NOT NULL) AS reported
         FROM contact_clicks
-        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days - 1]).catch(() => [{}]),
+        WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK_BARE}`, [days - 1]).catch(() => [{}]),
       query(`SELECT SUM(outcome = 'closed') AS closed
         FROM contact_clicks
         WHERE clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
-          AND clicked_at < DATE_SUB(CURDATE(), INTERVAL ? DAY)`, [days * 2 - 1, days - 1]).catch(() => [{}])
+          AND clicked_at < DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK_BARE}`, [days * 2 - 1, days - 1]).catch(() => [{}])
     ]);
 
     const t = totalsRows[0] || {};
@@ -171,7 +175,7 @@ router.get('/kpi-details', requireAdmin, async (req, res) => {
     if (kind === 'leads' || kind === 'closings') {
       const rows = await query(
         `SELECT ${leadCols} ${leadFrom}
-         WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) ${kind === 'closings' ? "AND cc.outcome = 'closed'" : ''}
+         WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${NOT_TEST_CLICK} ${kind === 'closings' ? "AND cc.outcome = 'closed'" : ''}
          ORDER BY cc.clicked_at DESC LIMIT ${LIMIT}`, [since]);
       return res.json({ success: true, kind, rows: rows.map(mapLead) });
     }
@@ -180,7 +184,7 @@ router.get('/kpi-details', requireAdmin, async (req, res) => {
       const rows = await query(
         `SELECT ${leadCols} ${leadFrom}
          WHERE cc.clicked_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
-           AND cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> ''
+           AND cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> '' AND ${NOT_TEST_CLICK}
          ORDER BY cc.clicked_at DESC LIMIT 5000`, [since]);
       const byPhone = new Map();
       for (const r of rows.map(mapLead)) {
@@ -201,7 +205,7 @@ router.get('/kpi-details', requireAdmin, async (req, res) => {
            sp.id AS providerId, sp.service_type AS service, sp.verification_status AS status, sp.service_details AS serviceDetails
          FROM users u
          LEFT JOIN service_providers sp ON sp.user_id = u.id
-         WHERE u.role = 'provider' AND u.created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY)
+         WHERE u.role = 'provider' AND u.created_at >= DATE_SUB(CURDATE(), INTERVAL ? DAY) AND ${notTestUserSql('u')}
          ORDER BY u.created_at DESC LIMIT ${LIMIT}`, [since]);
       return res.json({
         success: true, kind,
@@ -236,7 +240,7 @@ router.get('/lead-reports', requireAdmin, async (req, res) => {
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
-      WHERE cc.clicked_at >= '${REPORT_START}'
+      WHERE cc.clicked_at >= '${REPORT_START}' AND ${notTestUserSql('u')}
       GROUP BY sp.id, sp.service_type, sp.service_details, u.first_name, u.last_name, u.phone, u.email
       ORDER BY overdue DESC, pending DESC, total DESC
       LIMIT 300`);
@@ -315,7 +319,7 @@ router.get('/failed-leads', requireAdmin, async (req, res) => {
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
-      WHERE cc.outcome IN ('not_closed', 'no_contact') AND cc.clicked_at >= '${REPORT_START}'
+      WHERE cc.outcome IN ('not_closed', 'no_contact') AND cc.clicked_at >= '${REPORT_START}' AND ${notTestUserSql('u')}
       ORDER BY (cc.admin_reason IS NULL) DESC, COALESCE(cc.outcome_at, cc.clicked_at) DESC
       LIMIT 300`);
     res.json({
@@ -373,7 +377,7 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
       JOIN users u ON u.id = sp.user_id
-      WHERE cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> ''
+      WHERE cc.client_phone IS NOT NULL AND TRIM(cc.client_phone) <> '' AND ${notTestUserSql('u')}
       GROUP BY sp.id, sp.service_type, sp.is_active, sp.verification_status, sp.service_details, u.first_name, u.last_name, u.phone
       ORDER BY lastAt DESC
       LIMIT 2000`);

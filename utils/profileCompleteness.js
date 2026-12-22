@@ -73,7 +73,11 @@ function isProfileComplete({ profile_image, profile_images, service_details, ser
 const AUTO_VERIFY_ENABLED = false;
 
 async function autoVerifyProviderIfComplete(runQuery, whereSql, whereParams) {
-  if (!AUTO_VERIFY_ENABLED) return false;
+  // La complétude seule ne publie plus : il faut aussi les avis (voir unlockProviderIfEligible).
+  if (!AUTO_VERIFY_ENABLED) {
+    const found = await runQuery(`SELECT id FROM service_providers WHERE ${whereSql}`, whereParams);
+    return found[0] ? unlockProviderIfEligible(runQuery, found[0].id) : false;
+  }
   const rows = await runQuery(
     `SELECT id, service_type, profile_image, profile_images, service_details, experience_years, verification_status
      FROM service_providers WHERE ${whereSql}`,
@@ -128,4 +132,54 @@ async function autoVerifyProviderIfComplete(runQuery, whereSql, whereParams) {
   return true;
 }
 
-module.exports = { isAutoDescription, realDescriptionLength, isProfileComplete, autoVerifyProviderIfComplete, isPricingRequired, PRICING_NOT_REQUIRED_SERVICES };
+// ─── Publication automatique : profil complet + 5 avis ───────────────
+// Un prestataire en 'pending' (invisible) passe tout seul en 'verified' dès qu'il a un profil
+// complet (tarifs inclus pour les services qui l'exigent) ET au moins REVIEWS_REQUIRED avis
+// vérifiés + publiés. L'admin peut aussi le valider à la main à tout moment (lien du mail).
+const REVIEWS_REQUIRED = 5;
+
+async function unlockProviderIfEligible(runQuery, providerId) {
+  const rows = await runQuery(
+    `SELECT id, user_id, service_type, profile_image, profile_images, service_details, experience_years,
+            verification_status
+     FROM service_providers WHERE id = ?`,
+    [providerId]
+  );
+  const provider = rows[0];
+  if (!provider || provider.verification_status !== 'pending') return false;
+
+  const reviewRows = await runQuery(
+    'SELECT COUNT(*) AS n FROM reviews WHERE provider_id = ? AND is_verified = TRUE AND is_published = TRUE',
+    [provider.id]
+  );
+  if (Number(reviewRows[0]?.n) < REVIEWS_REQUIRED) return false;
+
+  let hasPricing = true;
+  if (isPricingRequired(provider.service_type)) {
+    const priceRows = await runQuery(
+      'SELECT COUNT(*) AS n FROM provider_pricing WHERE provider_id = ? AND is_title = 0',
+      [provider.id]
+    );
+    hasPricing = Number(priceRows[0]?.n) > 0;
+  }
+  if (!isProfileComplete(provider, hasPricing)) return false;
+
+  await runQuery(`UPDATE service_providers SET verification_status = 'verified' WHERE id = ? AND verification_status = 'pending'`, [provider.id]);
+  console.log(`[unlock] Prestataire ${provider.id} débloqué automatiquement (${REVIEWS_REQUIRED} avis + profil complet)`);
+  return true;
+}
+
+// Balaye tous les prestataires en attente (filet de sécurité : avis ajoutés par l'admin, tarifs ajoutés plus tard…)
+async function unlockEligibleProviders(runQuery) {
+  const pending = await runQuery(
+    `SELECT id FROM service_providers WHERE verification_status = 'pending' AND is_active = 1`
+  );
+  let n = 0;
+  for (const p of pending) {
+    try { if (await unlockProviderIfEligible(runQuery, p.id)) n++; }
+    catch (e) { console.error('[unlock] échec provider', p.id, e.message); }
+  }
+  return n;
+}
+
+module.exports = { isAutoDescription, realDescriptionLength, isProfileComplete, autoVerifyProviderIfComplete, isPricingRequired, PRICING_NOT_REQUIRED_SERVICES, unlockProviderIfEligible, unlockEligibleProviders, REVIEWS_REQUIRED };
