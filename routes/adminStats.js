@@ -373,6 +373,7 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
         SUM(cc.outcome = 'no_contact') AS noContact,
         SUM(cc.outcome = 'not_closed') AS notClosed,
         SUM(cc.outcome IS NULL) AS pending,
+        SUM(CASE WHEN cc.outcome = 'closed' THEN cc.deal_amount END) AS closedAmount,
         MAX(cc.clicked_at) AS lastAt
       FROM contact_clicks cc
       JOIN service_providers sp ON sp.id = cc.provider_id
@@ -386,7 +387,7 @@ router.get('/providers-with-leads', requireAdmin, async (req, res) => {
       providers: rows.map(r => ({
         id: r.id, name: displayName(r), service: r.service, phone: r.phone, active: !!r.isActive, status: r.status,
         total: Number(r.total) || 0, closed: Number(r.closed) || 0, noContact: Number(r.noContact) || 0,
-        notClosed: Number(r.notClosed) || 0, pending: Number(r.pending) || 0, lastAt: r.lastAt
+        notClosed: Number(r.notClosed) || 0, pending: Number(r.pending) || 0, closedAmount: Number(r.closedAmount) || 0, lastAt: r.lastAt
       }))
     });
   } catch (error) {
@@ -404,7 +405,7 @@ router.get('/provider-leads/:providerId', requireAdmin, async (req, res) => {
     await ensureOutcomeColumns();
     const leads = await query(
       `SELECT id, click_type AS type, client_phone AS clientPhone, clicked_at AS clickedAt,
-        outcome, outcome_note AS providerNote, outcome_at AS outcomeAt,
+        outcome, outcome_note AS providerNote, outcome_at AS outcomeAt, deal_amount AS amount,
         admin_reason AS adminReason, admin_reason_at AS adminReasonAt
       FROM contact_clicks WHERE provider_id = ? AND client_phone IS NOT NULL AND TRIM(client_phone) <> '' ORDER BY clicked_at DESC LIMIT 100`, [providerId]);
     res.json({ success: true, leads });
@@ -425,14 +426,21 @@ router.patch('/leads/:id/report', requireAdmin, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid payload' });
     }
     const reason = (req.body.reason || '').trim().slice(0, 500);
+    // Montant : gardé seulement si conclu ; absent de la requête = on ne touche pas à celui du prestataire
+    const rawAmount = req.body.amount === undefined ? undefined : String(req.body.amount ?? '').trim();
+    const amount = rawAmount ? Number(rawAmount) : null;
+    if (amount !== null && !(amount > 0 && amount <= 1000000)) {
+      return res.status(400).json({ success: false, message: 'Invalid amount' });
+    }
     await ensureOutcomeColumns();
     const found = await query('SELECT id FROM contact_clicks WHERE id = ?', [id]);
     if (!found.length) return res.status(404).json({ success: false, message: 'Lead not found' });
+    const setAmount = outcome !== 'closed' || rawAmount !== undefined;
     await query(
-      `UPDATE contact_clicks SET outcome = ?, outcome_at = NOW(), admin_reason = ?, admin_reason_at = ${reason ? 'NOW()' : 'NULL'} WHERE id = ?`,
-      [outcome, reason || null, id]
+      `UPDATE contact_clicks SET outcome = ?, outcome_at = NOW(), admin_reason = ?, admin_reason_at = ${reason ? 'NOW()' : 'NULL'}${setAmount ? ', deal_amount = ?' : ''} WHERE id = ?`,
+      [outcome, reason || null, ...(setAmount ? [outcome === 'closed' ? amount : null] : []), id]
     );
-    const [row] = await query('SELECT outcome, outcome_at AS outcomeAt, admin_reason AS adminReason, admin_reason_at AS adminReasonAt FROM contact_clicks WHERE id = ?', [id]);
+    const [row] = await query('SELECT outcome, outcome_at AS outcomeAt, admin_reason AS adminReason, admin_reason_at AS adminReasonAt, deal_amount AS amount FROM contact_clicks WHERE id = ?', [id]);
     res.json({ success: true, ...row });
   } catch (error) {
     console.error('❌ admin lead report:', error.message);

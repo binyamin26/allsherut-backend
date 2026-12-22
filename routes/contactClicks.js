@@ -159,7 +159,7 @@ router.get('/my-clicks', authenticateToken, async (req, res) => {
 
     // Paginated clicks
     const clicks = await query(
-      `SELECT id, click_type, source, client_phone, clicked_at, outcome, outcome_note, outcome_at,
+      `SELECT id, click_type, source, client_phone, clicked_at, outcome, outcome_note, outcome_at, deal_amount,
               (clicked_at < '${REPORT_START}') AS legacy
        FROM contact_clicks
        WHERE provider_id IN (${inClause}) ${periodWhere} ${outcomeWhere}
@@ -192,7 +192,7 @@ router.get('/report-summary', authenticateToken, async (req, res) => {
 });
 
 // PATCH /api/contact-clicks/:id/outcome — le prestataire fait son compte rendu pour un lead
-// Body: { outcome: 'closed' | 'not_closed' | 'no_contact', note?: string }
+// Body: { outcome: 'closed' | 'not_closed' | 'no_contact', note?: string, amount?: number (si conclu) }
 router.patch('/:id/outcome', authenticateToken, async (req, res) => {
   try {
     const clickId = parseInt(req.params.id, 10);
@@ -202,6 +202,12 @@ router.patch('/:id/outcome', authenticateToken, async (req, res) => {
     }
     const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 500) : '';
 
+    const rawAmount = outcome === 'closed' ? String(req.body.amount ?? '').trim() : '';
+    const amount = rawAmount === '' ? null : Number(rawAmount);
+    if (amount !== null && !(amount > 0 && amount <= 1000000)) {
+      return res.status(400).json({ success: false, message: 'Invalid amount' });
+    }
+
     await ensureOutcomeColumns();
     const providerIds = await getMyProviderIds(req.user.userId);
     if (!providerIds.length) return res.status(403).json({ success: false, message: 'Forbidden' });
@@ -209,15 +215,15 @@ router.patch('/:id/outcome', authenticateToken, async (req, res) => {
     const inClause = providerIds.map(() => '?').join(',');
     // La clause provider_id garantit qu'on ne peut modifier que SES propres leads
     const result = await query(
-      `UPDATE contact_clicks SET outcome = ?, outcome_note = ?, outcome_at = NOW()
+      `UPDATE contact_clicks SET outcome = ?, outcome_note = ?, deal_amount = ?, outcome_at = NOW()
        WHERE id = ? AND provider_id IN (${inClause})`,
-      [outcome, note || null, clickId, ...providerIds]
+      [outcome, note || null, amount, clickId, ...providerIds]
     );
     if (!(result.affectedRows > 0)) {
       return res.status(404).json({ success: false, message: 'Lead not found' });
     }
     const report = await getReportSummary(providerIds);
-    res.json({ success: true, outcome, note: note || null, report });
+    res.json({ success: true, outcome, note: note || null, amount, report });
   } catch (error) {
     console.error('❌ contact-clicks outcome:', error.message);
     res.status(500).json({ success: false });
