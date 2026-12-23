@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const { query, transaction } = require('../config/database');
 const TrialHistory = require('./TrialHistory');
+const { samePhone } = require('../utils/phoneAccount');
 
 class User {
   constructor(userData) {
@@ -54,7 +55,8 @@ if (userData.role === 'provider') {
 
     const newFirstName = (userData.firstName || userData.first_name || '').trim().toLowerCase();
     const newLastName = (userData.lastName || userData.last_name || '').trim().toLowerCase();
-    if (newFirstName || newLastName) {
+    // Même numéro que le compte : un autre nom est permis (il ne vaudra que pour ce service)
+    if ((newFirstName || newLastName) && !samePhone(userData.phone, existingUser.phone)) {
       const existingFirstName = (existingUser.first_name || '').trim().toLowerCase();
       const existingLastName = (existingUser.last_name || '').trim().toLowerCase();
       if (newFirstName !== existingFirstName || newLastName !== existingLastName) {

@@ -23,6 +23,8 @@ const router = express.Router();
 const { query } = require('../config/database');
 const { purgeProviderService } = require('../utils/purgeProvider');
 const { normalizeWhatsappPhone } = require('../utils/whatsappPhone');
+const bcrypt = require('bcryptjs');
+const { findAccountByPhone, phoneKey, maskEmail } = require('../utils/phoneAccount');
 // Booléens: 'true'/'false' (FormData) ou true/false (JSON)
 const isTruthyFlag = (v) => v === true || v === 'true' || v === 1 || v === '1';
 
@@ -183,6 +185,17 @@ const verifyPasswordLimiter = rateLimit({
   message: { valid: false, message: 'יותר מדי ניסיונות. נסה שוב מאוחר יותר' }
 });
 
+// Le mot de passe protège l'accès à un compte retrouvé par son numéro : essais ratés limités
+const phonePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  handler: (req, res) => {
+    res.rateLimited(15 * 60);
+  },
+  keyGenerator: (req) => `${req.ip}-${phoneKey(req.body?.phone)}`
+});
+
 // ✅ NOUVEAU - Vérifier si téléphone déjà utilisé pour un service
 router.post('/check-phone', async (req, res) => {
   try {
@@ -217,6 +230,7 @@ router.post('/check-phone', async (req, res) => {
 router.post('/register', 
   upload.single('profileImage'), // Middleware upload
   authLimiter, 
+  phonePasswordLimiter,
   [
     body('email')
       .isEmail()
@@ -263,6 +277,33 @@ body('phone').optional()
             message: err.msg
           }))
         );
+      }
+
+      // Un numéro = un compte : e-mail inconnu + numéro d'un compte prestataire existant
+      if (req.body.role === 'provider' && !(await User.findByEmail(req.body.email))) {
+        const found = await findAccountByPhone(
+          { query, compare: bcrypt.compare }, req.body.phone, req.body.password
+        );
+        if (found.status === 'wrong_password') {
+          return res.status(401).json({
+            success: false,
+            error: 'PHONE_ACCOUNT_PASSWORD',
+            emailHint: found.emailHint,
+            message: 'למספר הזה כבר יש חשבון. הזן את הסיסמה של אותו חשבון.'
+          });
+        }
+        if (found.status === 'match') {
+          if (await User.hasService(found.user.email, req.body.serviceType)) {
+            return res.status(409).json({
+              success: false,
+              error: 'PHONE_ALREADY_USED_FOR_SERVICE',
+              emailHint: maskEmail(found.user.email),
+              message: 'מספר טלפון זה כבר רשום לשירות זה'
+            });
+          }
+          // La suite de l'inscription se fait sur le compte existant (son e-mail d'origine est gardé)
+          req.body.email = found.user.email;
+        }
       }
 
       const { 
@@ -351,11 +392,28 @@ if (role === 'provider' && userData.tranziliaToken) {
 
         } catch (parseError) {
           console.error('❌ REGISTER STEP2 ERROR:', parseError?.message, parseError?.code, parseError?.sqlMessage);
+          // Erreurs d'identité : traitées par le catch principal (code + message lisible)
+          if (/^[A-Z_]+$/.test(parseError?.message || '')) throw parseError;
 
 return res.status(400).json({
   success: false,
   message: parseError?.sqlMessage || parseError?.message || 'נתונים לא תקינים'
 });
+        }
+      }
+
+      // Compte existant inscrit sous un autre nom : ce nom ne vaut que pour ce service
+      if (user.role === 'provider') {
+        const typedFirst = userData.firstName.trim();
+        const typedLast = userData.lastName.trim();
+        const accountName = `${user.first_name || ''} ${user.last_name || ''}`.trim().toLowerCase();
+        if (`${typedFirst} ${typedLast}`.trim().toLowerCase() !== accountName) {
+          await query(
+            `UPDATE service_providers
+             SET service_details = JSON_SET(COALESCE(service_details, '{}'), '$.service_first_name', ?, '$.service_last_name', ?)
+             WHERE user_id = ? AND service_type = ?`,
+            [typedFirst, typedLast, user.id, serviceType]
+          );
         }
       }
 
