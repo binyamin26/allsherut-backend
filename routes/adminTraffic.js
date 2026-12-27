@@ -2,6 +2,8 @@ const express = require('express');
 const { createSign } = require('crypto');
 const router = express.Router();
 const requireAdmin = require('../middleware/requireAdmin');
+const { query } = require('../config/database');
+const { notTestUserSql } = require('../utils/testAccounts');
 
 // Trafic du site (Google Analytics 4) + presence Google (Search Console), lecture seule, admin uniquement.
 // Secret Fly: GOOGLE_SA_KEY_B64 = cle JSON du compte de service (lecture seule GA4 + GSC) encodee en base64.
@@ -109,7 +111,7 @@ async function searchConsole(days) {
   const [byDay, queries, pages] = await Promise.all([
     gsc({ ...range, dimensions: ['date'], rowLimit: 500 }),
     gsc({ ...range, dimensions: ['query'], rowLimit: 25 }),
-    gsc({ ...range, dimensions: ['page'], rowLimit: 15 }),
+    gsc({ ...range, dimensions: ['page'], rowLimit: 1000 }),
   ]);
   // Totaux depuis la serie par jour (les lignes par requete omettent les requetes anonymisees)
   const sum = (k) => byDay.reduce((a, r) => a + r[k], 0);
@@ -121,8 +123,19 @@ async function searchConsole(days) {
     totals: { clicks, impressions, ctr: impressions ? clicks / impressions : 0 },
     daily: byDay.map((r) => ({ date: r.keys[0], clicks: r.clicks, impressions: r.impressions })),
     queries: queries.map(row),
-    pages: pages.map(row),
+    pages: pages.slice(0, 15).map(row),
+    servicePages: pages.filter((r) => r.keys[0].includes('/services/')).map(row),
   };
+}
+
+// Prestataires actifs et verifies par metier (hors comptes de test), pour reperer les pages vues sans offre.
+async function providerCounts() {
+  const rows = await query(
+    `SELECT sp.service_type AS type, COUNT(*) AS n FROM service_providers sp JOIN users u ON u.id = sp.user_id
+      WHERE sp.is_active = TRUE AND sp.verification_status = 'verified' AND ${notTestUserSql('u')}
+      GROUP BY sp.service_type`
+  );
+  return { counts: Object.fromEntries(rows.map((r) => [r.type, num(r.n)])) };
 }
 
 // GET /api/admin-traffic?days=30&refresh=1
@@ -133,8 +146,8 @@ router.get('/', requireAdmin, async (req, res) => {
     if (!req.query.refresh && hit && Date.now() - hit.at < TTL_MS) {
       return res.json({ success: true, cachedAt: hit.at, ...hit.data });
     }
-    const [a, g] = await Promise.all([safe(() => analytics(days)), safe(() => searchConsole(days))]);
-    const data = { days, analytics: a, search: g };
+    const [a, g, p] = await Promise.all([safe(() => analytics(days)), safe(() => searchConsole(days)), safe(providerCounts)]);
+    const data = { days, analytics: a, search: g, providers: p };
     cache.set(days, { at: Date.now(), data });
     res.json({ success: true, cachedAt: Date.now(), ...data });
   } catch (e) {
